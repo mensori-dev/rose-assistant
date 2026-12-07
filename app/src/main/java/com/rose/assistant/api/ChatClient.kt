@@ -27,8 +27,14 @@ class ChatClient {
     ): String =
         withContext(Dispatchers.IO) {
             val rawUrl = settings.apiUrl.trim().trimEnd('/')
-            if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-                throw ChatException("Адрес API должен начинаться с http:// или https://")
+            if (!rawUrl.startsWith("https://")) {
+                throw ChatException(
+                    if (rawUrl.startsWith("http://")) {
+                        "Нужен адрес https://: обычный http Android блокирует."
+                    } else {
+                        "Адрес API должен начинаться с https://."
+                    },
+                )
             }
             val endpoint = if (rawUrl.endsWith("/chat/completions")) rawUrl else "$rawUrl/chat/completions"
 

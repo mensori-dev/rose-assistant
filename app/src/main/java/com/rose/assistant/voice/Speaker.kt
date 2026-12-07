@@ -11,6 +11,7 @@ class Speaker(context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ready = false
+    private var failed = false
     private var pending: String? = null
     private var currentVoiceName: String = ""
     private var currentRate: Float = 1.0f
@@ -34,9 +35,10 @@ class Speaker(context: Context) {
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
-            val engine = tts ?: return@TextToSpeech
-            if (status == TextToSpeech.SUCCESS) {
+            val engine = tts
+            if (status == TextToSpeech.SUCCESS && engine != null) {
                 ready = true
+                failed = false
                 engine.language = Locale.forLanguageTag("ru-RU")
                 engine.setOnUtteranceProgressListener(progress)
                 applyVoice(engine)
@@ -47,6 +49,8 @@ class Speaker(context: Context) {
                 }
             } else {
                 // Голос недоступен: отпускаем вьюмодель, чтобы она не залипла в статусе "говорю".
+                failed = true
+                pending = null
                 onDone?.invoke()
             }
         }
@@ -67,7 +71,11 @@ class Speaker(context: Context) {
 
     fun speak(text: String) {
         val clean = cleanForSpeech(text)
-        if (clean.isBlank()) return
+        if (clean.isBlank() || failed) {
+            // Нечего произносить или движок умер: не оставляем статус «говорю» навсегда.
+            onDone?.invoke()
+            return
+        }
         val engine = tts
         if (engine == null || !ready) {
             pending = clean

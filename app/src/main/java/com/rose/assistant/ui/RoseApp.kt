@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
@@ -36,6 +38,12 @@ fun RoseApp(
     sales: SalesViewModel = viewModel(),
 ) {
     var screen by rememberSaveable { mutableStateOf(RoseScreen.CHAT) }
+
+    // Фоновые записи (партии, входящие) подтягиваем при каждом возврате в приложение.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.reloadChat()
+        sales.refreshAll()
+    }
 
     // Настройки могут открыться сами, например когда не заполнен ключ.
     LaunchedEffect(vm.showSettings) {

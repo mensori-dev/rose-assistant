@@ -78,7 +78,7 @@ fun BatchScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
             Spacer(Modifier.weight(1f))
             if (vm.batch != null) {
                 TextButton(onClick = vm::generateBatch, enabled = !vm.generating) {
-                    Text("Собрать заново")
+                    Text("Собрать ещё")
                 }
             }
         }

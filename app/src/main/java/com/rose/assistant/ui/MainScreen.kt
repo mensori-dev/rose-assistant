@@ -380,18 +380,21 @@ private fun MicButton(status: RoseStatus, onClick: () -> Unit) {
         label = "micPress",
     )
 
-    val transition = rememberInfiniteTransition(label = "micPulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "micPulseScale",
-    )
-
-    val scale = if (listening) pulse else pressScale
+    val transition = if (listening) rememberInfiniteTransition(label = "micPulse") else null
+    val scale = if (listening && transition != null) {
+        val pulse by transition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "micPulseScale",
+        )
+        pulse
+    } else {
+        pressScale
+    }
     val gradient = if (listening) {
         Brush.linearGradient(listOf(RoseBloodSoft, RoseBlood))
     } else {

@@ -10,11 +10,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -26,6 +29,7 @@ import kotlin.math.sin
 /**
  * Живая роза: один медленный таймер, из которого считаются поворот, дыхание,
  * покачивание и волны. Состояние меняет скорость и амплитуду, но не рвёт анимацию.
+ * Лепестки строятся один раз на размер и переиспользуются между кадрами.
  */
 @Composable
 fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
@@ -66,9 +70,14 @@ fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
     val wobble = if (status == RoseStatus.SPEAKING) sin(clock * twoPi * 6f) * 1.8f else 0f
     val ripple = if (status == RoseStatus.LISTENING) (clock * 3f) % 1f else -1f
 
+    val cache = remember { RoseCache() }
+
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val radius = size.minDimension / 2f
+        if (cache.size != size) {
+            cache.rebuild(center, radius, size)
+        }
 
         drawCircle(
             brush = Brush.radialGradient(
@@ -93,69 +102,72 @@ fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
             )
         }
 
+        val outerPaths = cache.outerPaths
+        val innerPaths = cache.innerPaths
+        val outerBrush = cache.outerBrush
+        val innerBrush = cache.innerBrush
+
         withTransform({
             scale(breath, breath, center)
             rotate(angle + wobble, center)
         }) {
-            drawRoseLayer(
-                center = center,
-                radius = radius,
-                petals = 7,
-                layerScale = 1f,
-                inner = Color(0xFFFF6A7E),
-                outer = Color(0xFFB31230),
-                alpha = 0.92f,
-            )
-            drawRoseLayer(
-                center = center,
-                radius = radius,
-                petals = 5,
-                layerScale = 0.62f,
-                inner = Color(0xFFFF4E66),
-                outer = Color(0xFF7E0C1E),
-                alpha = 0.96f,
-            )
+            outerPaths.forEachIndexed { index, path ->
+                rotate(degrees = 360f / 7 * index, pivot = center) {
+                    drawPath(path, brush = outerBrush, alpha = 0.92f)
+                }
+            }
+            innerPaths.forEachIndexed { index, path ->
+                rotate(degrees = 360f / 5 * index, pivot = center) {
+                    drawPath(path, brush = innerBrush, alpha = 0.96f)
+                }
+            }
             drawCircle(color = Color(0xFFE01F3F), radius = radius * 0.16f, center = center)
             drawCircle(color = Color(0xFFFFC2C9), radius = radius * 0.08f, center = center)
         }
     }
 }
 
-private fun DrawScope.drawRoseLayer(
-    center: Offset,
-    radius: Float,
-    petals: Int,
-    layerScale: Float,
-    inner: Color,
-    outer: Color,
-    alpha: Float,
-) {
-    for (index in 0 until petals) {
-        rotate(degrees = 360f / petals * index, pivot = center) {
-            val r = radius * layerScale
-            val petal = Path().apply {
-                moveTo(center.x, center.y - r * 0.18f)
-                cubicTo(
-                    center.x + r * 0.58f, center.y - r * 0.90f,
-                    center.x + r * 0.66f, center.y + r * 0.08f,
-                    center.x, center.y + r * 0.60f,
-                )
-                cubicTo(
-                    center.x - r * 0.66f, center.y + r * 0.08f,
-                    center.x - r * 0.58f, center.y - r * 0.90f,
-                    center.x, center.y - r * 0.18f,
-                )
-                close()
-            }
-            drawPath(
-                path = petal,
-                brush = Brush.radialGradient(
-                    colors = listOf(inner, outer),
-                    center = center,
-                    radius = r * 1.2f,
-                ),
-                alpha = alpha,
+/** Кеш геометрии и кистей розы: пересобирается только при смене размера виджета. */
+private class RoseCache {
+    var size: Size? = null
+    var outerPaths: List<Path> = emptyList()
+    var innerPaths: List<Path> = emptyList()
+    var outerBrush: Brush = SolidColor(Color.Transparent)
+    var innerBrush: Brush = SolidColor(Color.Transparent)
+
+    fun rebuild(center: Offset, radius: Float, size: Size) {
+        this.size = size
+        outerPaths = petalPaths(center, radius, 7, 1f)
+        innerPaths = petalPaths(center, radius, 5, 0.62f)
+        outerBrush = Brush.radialGradient(
+            colors = listOf(Color(0xFFFF6A7E), Color(0xFFB31230)),
+            center = center,
+            radius = radius * 1.2f,
+        )
+        innerBrush = Brush.radialGradient(
+            colors = listOf(Color(0xFFFF4E66), Color(0xFF7E0C1E)),
+            center = center,
+            radius = radius * 0.62f * 1.2f,
+        )
+    }
+}
+
+private fun petalPaths(center: Offset, radius: Float, petals: Int, layerScale: Float): List<Path> {
+    val r = radius * layerScale
+    return (0 until petals).map {
+        Path().apply {
+            moveTo(center.x, center.y - r * 0.18f)
+            cubicTo(
+                center.x + r * 0.58f, center.y - r * 0.90f,
+                center.x + r * 0.66f, center.y + r * 0.08f,
+                center.x, center.y + r * 0.60f,
             )
+            cubicTo(
+                center.x - r * 0.66f, center.y + r * 0.08f,
+                center.x - r * 0.58f, center.y - r * 0.90f,
+                center.x, center.y - r * 0.18f,
+            )
+            close()
         }
     }
 }

@@ -21,8 +21,8 @@ class ChatRepository(context: Context) {
 
     fun load(limit: Int = 300): List<ChatRow> {
         db.readableDatabase.rawQuery(
-            "SELECT * FROM chat_messages ORDER BY id DESC LIMIT $limit",
-            null,
+            "SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.toString()),
         ).use { cursor ->
             val result = ArrayList<ChatRow>()
             while (cursor.moveToNext()) {

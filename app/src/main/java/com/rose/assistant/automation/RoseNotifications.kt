@@ -16,6 +16,7 @@ object RoseNotifications {
     const val ID_BATCH_READY = 41
     const val ID_BATCH_PROGRESS = 40
     const val ID_BATCH_EMPTY = 42
+    const val ID_BATCH_FAILED = 43
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

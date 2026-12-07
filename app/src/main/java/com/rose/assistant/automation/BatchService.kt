@@ -4,7 +4,6 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.SalesRepository
@@ -13,6 +12,7 @@ import com.rose.assistant.data.local.PlannedMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -41,6 +41,22 @@ class BatchService : Service() {
         scope.launch {
             try {
                 generate(channel)
+            } catch (e: Exception) {
+                val reason = e.message ?: "неизвестная ошибка"
+                RoseNotifications.post(
+                    this@BatchService,
+                    RoseNotifications.ID_BATCH_FAILED,
+                    "Партия не собралась",
+                    reason,
+                )
+                try {
+                    ChatRepository(this@BatchService).insert(
+                        fromUser = false,
+                        text = "Не смогла собрать партию: $reason. Попробую в следующий раз.",
+                    )
+                } catch (_: Exception) {
+                    // Запись в чат не должна мешать уведомлению об ошибке.
+                }
             } finally {
                 ServiceCompat.stopForeground(this@BatchService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -51,7 +67,7 @@ class BatchService : Service() {
 
     private suspend fun generate(channel: String) {
         val settings = SettingsStore(this).load()
-        if (settings.apiKey.isBlank()) {
+        if (!settings.isConfigured) {
             RoseNotifications.post(
                 this,
                 RoseNotifications.ID_BATCH_EMPTY,
@@ -76,7 +92,10 @@ class BatchService : Service() {
         val session = "ses_rose_batch_" + UUID.randomUUID().toString().replace("-", "")
         val planned = ArrayList<Pair<Long, String>>()
         for (lead in leads) {
-            planned += lead.id to planner.compose(settings, lead, session)
+            // Один упавший запрос не должен уносить всю партию: подставляем заготовку.
+            val text = runCatching { planner.compose(settings, lead, session) }
+                .getOrElse { planner.fallback(lead) }
+            planned += lead.id to text
         }
         repo.createBatch(repo.todayKey(), planned.map { PlannedMessage(it.first, it.second) })
         ChatRepository(this).insert(
@@ -90,6 +109,11 @@ class BatchService : Service() {
             "Партия готова: ${planned.size}",
             "Открой Rose, «Работа» → «Партии», проверь тексты и отправляй.",
         )
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

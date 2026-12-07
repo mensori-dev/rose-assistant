@@ -88,50 +88,66 @@ class SalesRepository(context: Context) {
     fun markOutbound(leadId: Long, text: String, channel: String) {
         val now = System.currentTimeMillis()
         val dbw = db.writableDatabase
-        val message = ContentValues().apply {
-            put("lead_id", leadId)
-            put("direction", "out")
-            put("text", text)
-            put("channel", channel)
-            put("created_at", now)
-            put("status", "sent")
+        dbw.beginTransaction()
+        try {
+            val message = ContentValues().apply {
+                put("lead_id", leadId)
+                put("direction", "out")
+                put("text", text)
+                put("channel", channel)
+                put("created_at", now)
+                put("status", "sent")
+            }
+            dbw.insert("messages", null, message)
+            val lead = ContentValues().apply {
+                put("last_out_at", now)
+                put("next_follow_up_at", now + FOLLOW_UP_MS)
+            }
+            dbw.update("leads", lead, "id = ?", arrayOf(leadId.toString()))
+            dbw.execSQL(
+                "UPDATE leads SET status = CASE WHEN status = 'new' THEN 'contacted' ELSE status END WHERE id = ?",
+                arrayOf(leadId),
+            )
+            dbw.setTransactionSuccessful()
+        } finally {
+            dbw.endTransaction()
         }
-        dbw.insert("messages", null, message)
-        val lead = ContentValues().apply {
-            put("last_out_at", now)
-            put("next_follow_up_at", now + FOLLOW_UP_MS)
-        }
-        dbw.update("leads", lead, "id = ?", arrayOf(leadId.toString()))
-        dbw.execSQL(
-            "UPDATE leads SET status = CASE WHEN status = 'new' THEN 'contacted' ELSE status END WHERE id = ?",
-            arrayOf(leadId),
-        )
     }
 
     fun markInbound(leadId: Long, text: String, channel: String) {
         val now = System.currentTimeMillis()
         val dbw = db.writableDatabase
-        val message = ContentValues().apply {
-            put("lead_id", leadId)
-            put("direction", "in")
-            put("text", text)
-            put("channel", channel)
-            put("created_at", now)
-            put("status", "received")
+        dbw.beginTransaction()
+        try {
+            val message = ContentValues().apply {
+                put("lead_id", leadId)
+                put("direction", "in")
+                put("text", text)
+                put("channel", channel)
+                put("created_at", now)
+                put("status", "received")
+            }
+            dbw.insert("messages", null, message)
+            val lead = ContentValues().apply { put("last_in_at", now) }
+            dbw.update("leads", lead, "id = ?", arrayOf(leadId.toString()))
+            // «Ответили» ставим только тем, кому мы уже писали: иначе личные
+            // контакты из уведомлений попадают в статистику как лиды.
+            dbw.execSQL(
+                "UPDATE leads SET status = CASE " +
+                    "WHEN last_out_at IS NOT NULL AND status IN ('new','contacted') THEN 'replied' " +
+                    "ELSE status END WHERE id = ?",
+                arrayOf(leadId),
+            )
+            dbw.setTransactionSuccessful()
+        } finally {
+            dbw.endTransaction()
         }
-        dbw.insert("messages", null, message)
-        val lead = ContentValues().apply { put("last_in_at", now) }
-        dbw.update("leads", lead, "id = ?", arrayOf(leadId.toString()))
-        dbw.execSQL(
-            "UPDATE leads SET status = CASE WHEN status IN ('new','contacted') THEN 'replied' ELSE status END WHERE id = ?",
-            arrayOf(leadId),
-        )
     }
 
     fun messages(leadId: Long, limit: Int = 80): List<ChatMessageRow> {
         db.readableDatabase.rawQuery(
-            "SELECT * FROM messages WHERE lead_id = ? ORDER BY created_at DESC LIMIT $limit",
-            arrayOf(leadId.toString()),
+            "SELECT * FROM messages WHERE lead_id = ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(leadId.toString(), limit.toString()),
         ).use { cursor ->
             val result = ArrayList<ChatMessageRow>()
             while (cursor.moveToNext()) result += cursor.toMessageRow()
@@ -161,10 +177,26 @@ class SalesRepository(context: Context) {
         }
     }
 
-    fun nextLeads(channel: String, limit: Int): List<Lead> {
+    /**
+     * Лиды для новой партии: без телефона не берём, а тех, кто уже попал
+     * в сегодняшнюю партию, повторно не выбираем. Иначе вечерняя партия
+     * собирала бы тех же людей, что и утренняя.
+     */
+    fun nextLeads(channel: String, limit: Int, day: String = todayKey()): List<Lead> {
         db.readableDatabase.rawQuery(
-            "SELECT * FROM leads WHERE channel = ? AND status = 'new' AND last_out_at IS NULL ORDER BY created_at ASC LIMIT ?",
-            arrayOf(channel, limit.toString()),
+            """
+            SELECT * FROM leads l
+            WHERE l.channel = ? AND l.status = 'new' AND l.last_out_at IS NULL
+              AND (l.channel = 'vk' OR (l.phone IS NOT NULL AND l.phone <> ''))
+              AND NOT EXISTS (
+                  SELECT 1 FROM batch_items bi
+                  JOIN batches b ON b.id = bi.batch_id
+                  WHERE bi.lead_id = l.id AND b.day = ?
+              )
+            ORDER BY l.created_at ASC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(channel, day, limit.toString()),
         ).use { cursor ->
             val result = ArrayList<Lead>()
             while (cursor.moveToNext()) result += cursor.toLead()
@@ -194,7 +226,7 @@ class SalesRepository(context: Context) {
         val startOfDay = startOfToday()
         return SalesCounts(
             total = count("SELECT COUNT(*) FROM leads"),
-            free = count("SELECT COUNT(*) FROM leads WHERE status = 'new'"),
+            free = count("SELECT COUNT(*) FROM leads WHERE status = 'new' AND phone IS NOT NULL AND phone <> ''"),
             contacted = count("SELECT COUNT(*) FROM leads WHERE status = 'contacted'"),
             replied = count("SELECT COUNT(*) FROM leads WHERE status = 'replied'"),
             working = count("SELECT COUNT(*) FROM leads WHERE status = 'working'"),
@@ -223,41 +255,47 @@ class SalesRepository(context: Context) {
         var added = 0
         var skipped = 0
         val dbw = db.writableDatabase
-        for (i in 0 until root.length()) {
-            val obj = root.optJSONObject(i) ?: continue
-            val name = obj.optString("name").trim()
-            if (name.isBlank()) {
-                skipped++
-                continue
+        dbw.beginTransaction()
+        try {
+            for (i in 0 until root.length()) {
+                val obj = root.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                if (name.isBlank()) {
+                    skipped++
+                    continue
+                }
+                val rawPhone = firstPhone(obj)
+                val phone = PhoneUtils.normalize(rawPhone)
+                if (phone == null) {
+                    skipped++
+                    continue
+                }
+                if (phone in existing) {
+                    skipped++
+                    continue
+                }
+                val site = firstString(obj, "site")
+                val niche = obj.optString("rub").ifBlank {
+                    obj.optString("text").split("|").getOrNull(1)?.trim().orEmpty()
+                }
+                val values = ContentValues().apply {
+                    put("name", name)
+                    put("channel", Channels.WA)
+                    put("phone", phone)
+                    put("city", obj.optString("city").trim())
+                    put("niche", niche)
+                    put("site", site)
+                    put("source", "import")
+                    put("status", LeadStatus.NEW)
+                    put("created_at", System.currentTimeMillis())
+                }
+                dbw.insert("leads", null, values)
+                existing += phone
+                added++
             }
-            val rawPhone = firstPhone(obj)
-            val phone = normalizePhone(rawPhone)
-            if (phone == null) {
-                skipped++
-                continue
-            }
-            if (phone in existing) {
-                skipped++
-                continue
-            }
-            val site = firstString(obj, "site")
-            val niche = obj.optString("rub").ifBlank {
-                obj.optString("text").split("|").getOrNull(1)?.trim().orEmpty()
-            }
-            val values = ContentValues().apply {
-                put("name", name)
-                put("channel", Channels.WA)
-                put("phone", phone)
-                put("city", obj.optString("city").trim())
-                put("niche", niche)
-                put("site", site)
-                put("source", "import")
-                put("status", LeadStatus.NEW)
-                put("created_at", System.currentTimeMillis())
-            }
-            dbw.insert("leads", null, values)
-            existing += phone
-            added++
+            dbw.setTransactionSuccessful()
+        } finally {
+            dbw.endTransaction()
         }
         return ImportResult(added, skipped)
     }
@@ -287,13 +325,6 @@ class SalesRepository(context: Context) {
             return ""
         }
         return obj.optString(key).trim()
-    }
-
-    private fun normalizePhone(raw: String): String? {
-        var digits = raw.filter { it.isDigit() }
-        if (digits.length == 11 && digits.startsWith("8")) digits = "7" + digits.drop(1)
-        if (digits.length == 10) digits = "7$digits"
-        return if (digits.length in 11..15) digits else null
     }
 
     fun exportTo(uri: Uri) {
@@ -347,24 +378,47 @@ class SalesRepository(context: Context) {
         }
     }
 
+    /**
+     * Одна партия на день: повторный сбор дописывает сообщения в тот же батч,
+     * а не создаёт новый, который потом прячет утренние тексты.
+     */
     fun createBatch(day: String, messages: List<PlannedMessage>): Long {
         val dbw = db.writableDatabase
-        val batchValues = ContentValues().apply {
-            put("day", day)
-            put("created_at", System.currentTimeMillis())
-            put("status", "planned")
-        }
-        val batchId = dbw.insert("batches", null, batchValues)
-        for (message in messages) {
-            val values = ContentValues().apply {
-                put("batch_id", batchId)
-                put("lead_id", message.leadId)
-                put("text", message.text)
-                put("status", "pending")
+        dbw.beginTransaction()
+        try {
+            val existing = batchForDay(day)
+            val batchId = existing?.id ?: dbw.insert(
+                "batches",
+                null,
+                ContentValues().apply {
+                    put("day", day)
+                    put("created_at", System.currentTimeMillis())
+                    put("status", "planned")
+                },
+            )
+            for (message in messages) {
+                val values = ContentValues().apply {
+                    put("batch_id", batchId)
+                    put("lead_id", message.leadId)
+                    put("text", message.text)
+                    put("status", "pending")
+                }
+                dbw.insert("batch_items", null, values)
             }
-            dbw.insert("batch_items", null, values)
+            dbw.setTransactionSuccessful()
+            return batchId
+        } finally {
+            dbw.endTransaction()
         }
-        return batchId
+    }
+
+    private fun batchForDay(day: String): Batch? {
+        db.readableDatabase.rawQuery(
+            "SELECT * FROM batches WHERE day = ? ORDER BY created_at DESC LIMIT 1",
+            arrayOf(day),
+        ).use { cursor ->
+            return if (cursor.moveToNext()) cursor.toBatch() else null
+        }
     }
 
     fun updateBatchItem(itemId: Long, status: String, text: String? = null) {

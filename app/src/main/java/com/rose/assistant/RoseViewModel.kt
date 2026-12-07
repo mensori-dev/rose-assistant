@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.data.ChatRepository
+import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
@@ -85,17 +86,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val existing = chat.load()
-                if (existing.isEmpty()) {
-                    chat.insert(
-                        fromUser = false,
-                        text = "Привет. Я Rose. Пиши текстом или говори голосом, я рядом. " +
-                            "Обход по базе и отчёты живут в разделе «Работа».",
-                    )
-                } else {
-                    maybePostDigest()
+                when {
+                    existing.isEmpty() -> {
+                        chat.insert(
+                            fromUser = false,
+                            text = "Привет. Я Rose. Пиши текстом или говори голосом, я рядом. " +
+                                "Обход по базе и отчёты живут в разделе «Работа».",
+                        )
+                        chat.load()
+                    }
+                    maybePostDigest() -> chat.load()
+                    else -> existing
                 }
-                chat.load()
             }
+            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
+        }
+    }
+
+    /** Перечитать переписку: фоновые записи (партии, входящие) видны без перезапуска. */
+    fun reloadChat() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { chat.load() }
             messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
         }
     }
@@ -104,18 +115,24 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * Утренняя сводка: один раз в день, после 9 утра, приходит сообщением в чат.
      * Считает только то, что уже есть в базе продаж.
      */
-    private fun maybePostDigest() {
+    private fun maybePostDigest(): Boolean {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return
+        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return false
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (hour < 9 || hour >= 12) return
-        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return
-        if (counts.total == 0) return
-        val text = "Доброе утро. Сводка: свободных ${counts.free}, ответили ${counts.replied}, " +
-            "ждут твоего решения ${counts.pendingApprovals}. Партию соберу в 9:30, " +
-            "всё по обходу в разделе «Работа»."
+        if (hour < 9) return false
+        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return false
+        if (counts.total == 0) return false
+        val text = if (hour < 12) {
+            "Доброе утро. Сводка: свободных ${counts.free}, ответили ${counts.replied}, " +
+                "ждут твоего решения ${counts.pendingApprovals}. Партию соберу в 9:30, " +
+                "всё по обходу в разделе «Работа»."
+        } else {
+            "Сводка за день: свободных ${counts.free}, ответили ${counts.replied}, " +
+                "ждут твоего решения ${counts.pendingApprovals}. Всё по обходу в разделе «Работа»."
+        }
         chat.insert(fromUser = false, text = text)
         chatPrefs.edit().putString(KEY_DIGEST_DAY, today).apply()
+        return true
     }
 
     fun openSettings() {
@@ -199,11 +216,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         status = RoseStatus.THINKING
         viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = text) }
-            messages = messages + UiMessage(userRow.id, fromUser = true, text = text)
+            appendMessage(userRow)
             try {
                 val reply = client.complete(settings, conversation(), sessionId = goSessionId)
                 val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = reply) }
-                messages = messages + UiMessage(roseRow.id, fromUser = false, text = reply)
+                appendMessage(roseRow)
                 status = RoseStatus.SPEAKING
                 speaker.speak(reply)
             } catch (e: Exception) {
@@ -211,6 +228,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 status = RoseStatus.IDLE
             }
         }
+    }
+
+    /** Добавляет сообщение в ленту без дублей, если его уже подтянул reloadChat. */
+    private fun appendMessage(row: ChatRow) {
+        messages = messages.filterNot { it.id == row.id } + UiMessage(row.id, row.fromUser, row.text)
     }
 
     private fun conversation(): List<ChatMessage> =

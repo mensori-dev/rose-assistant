@@ -88,7 +88,7 @@ fun SettingsScreen(
     DisposableEffect(Unit) {
         onDispose { previewSpeaker.shutdown() }
     }
-    val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("http")
+    val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
     Box(
         modifier = Modifier
@@ -155,7 +155,7 @@ fun SettingsScreen(
                 isError = urlBad,
                 supportingText = {
                     when {
-                        urlBad -> Text("Адрес должен начинаться с http:// или https://")
+                        urlBad -> Text("Адрес должен начинаться с https://")
                         apiUrl.contains("ACCOUNT_ID") -> Text("Замени ACCOUNT_ID на свой Account ID из Cloudflare")
                     }
                 },

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.automation.BatchPlanner
+import com.rose.assistant.data.PhoneUtils
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.local.Approval
@@ -20,7 +21,11 @@ import com.rose.assistant.data.local.Lead
 import com.rose.assistant.data.local.LeadStatus
 import com.rose.assistant.data.local.PlannedMessage
 import com.rose.assistant.data.local.SalesCounts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class SalesViewModel(app: Application) : AndroidViewModel(app) {
@@ -29,6 +34,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
     private val planner = BatchPlanner()
     private val batchSession = "ses_rose_batch_" + UUID.randomUUID().toString().replace("-", "")
+    private var searchJob: Job? = null
 
     var leads by mutableStateOf<List<Lead>>(emptyList())
         private set
@@ -64,22 +70,57 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAll() {
-        leads = repo.listLeads(filterStatus, search)
-        counts = repo.counts()
-        followUps = repo.followUps()
-        approvals = repo.pendingApprovals()
-        batch = repo.latestBatch()
-        items = batch?.let { repo.batchItems(it.id) } ?: emptyList()
+        viewModelScope.launch { refresh() }
+    }
+
+    private data class Snapshot(
+        val leads: List<Lead>,
+        val counts: SalesCounts,
+        val followUps: List<FollowUp>,
+        val approvals: List<Approval>,
+        val batch: Batch?,
+        val items: List<BatchItem>,
+    )
+
+    /** Всё чтение из базы уходит на IO: на главном потоке остаются только снимки состояния. */
+    private suspend fun refresh() {
+        val snapshot = withContext(Dispatchers.IO) {
+            val batch = repo.latestBatch()
+            Snapshot(
+                leads = repo.listLeads(filterStatus, search),
+                counts = repo.counts(),
+                followUps = repo.followUps(),
+                approvals = repo.pendingApprovals(),
+                batch = batch,
+                items = batch?.let { repo.batchItems(it.id) } ?: emptyList(),
+            )
+        }
+        leads = snapshot.leads
+        counts = snapshot.counts
+        followUps = snapshot.followUps
+        approvals = snapshot.approvals
+        batch = snapshot.batch
+        items = snapshot.items
     }
 
     fun setFilter(status: String?) {
         filterStatus = status
-        leads = repo.listLeads(filterStatus, search)
+        searchJob?.cancel()
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { repo.listLeads(filterStatus, search) }
+            leads = list
+        }
     }
 
+    /** Поиск с задержкой: не дёргаем базу на каждый символ. */
     fun updateSearch(query: String) {
         search = query
-        leads = repo.listLeads(filterStatus, search)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(250)
+            val list = withContext(Dispatchers.IO) { repo.listLeads(filterStatus, search) }
+            leads = list
+        }
     }
 
     fun dismissBanner() {
@@ -88,7 +129,11 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openLead(lead: Lead) {
         selectedLead = lead
-        selectedMessages = repo.messages(lead.id)
+        selectedMessages = emptyList()
+        viewModelScope.launch {
+            val messages = withContext(Dispatchers.IO) { repo.messages(lead.id) }
+            if (selectedLead?.id == lead.id) selectedMessages = messages
+        }
     }
 
     fun closeLead() {
@@ -97,9 +142,14 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setLeadStatus(lead: Lead, status: String) {
-        repo.setStatus(lead.id, status)
-        selectedLead = repo.lead(lead.id)
-        refreshAll()
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                repo.setStatus(lead.id, status)
+                repo.lead(lead.id)
+            }
+            selectedLead = updated
+            refresh()
+        }
     }
 
     fun addLead(name: String, phone: String, city: String, niche: String) {
@@ -107,20 +157,27 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
             banner = "Имя компании обязательно."
             return
         }
-        var digits = phone.filter { it.isDigit() }
-        if (digits.length == 11 && digits.startsWith("8")) digits = "7" + digits.drop(1)
-        if (digits.length == 10) digits = "7$digits"
-        val normalized = digits.takeIf { it.length in 11..15 }
-        repo.insertLead(name = name, phone = normalized, city = city, niche = niche, notes = "", source = "manual")
-        refreshAll()
-        banner = "Лид добавлен."
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.insertLead(
+                    name = name,
+                    phone = PhoneUtils.normalize(phone),
+                    city = city,
+                    niche = niche,
+                    notes = "",
+                    source = "manual",
+                )
+            }
+            refresh()
+            banner = "Лид добавлен."
+        }
     }
 
     fun importFrom(uri: Uri) {
         viewModelScope.launch {
             try {
-                val result = repo.importFrom(uri)
-                refreshAll()
+                val result = withContext(Dispatchers.IO) { repo.importFrom(uri) }
+                refresh()
                 banner = "Импорт: добавлено ${result.added}, пропущено ${result.skipped}."
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось импортировать."
@@ -131,7 +188,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) {
         viewModelScope.launch {
             try {
-                repo.exportTo(uri)
+                withContext(Dispatchers.IO) { repo.exportTo(uri) }
                 banner = "База выгружена в файл."
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось выгрузить."
@@ -146,23 +203,28 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val settings = store.load()
-                if (!settings.isConfigured || settings.apiKey.isBlank()) {
+                if (!settings.isConfigured) {
                     banner = "Сначала заполни настройки API."
                     return@launch
                 }
-                val free = repo.nextLeads("wa", 7)
+                val free = withContext(Dispatchers.IO) { repo.nextLeads("wa", 7) }
                 if (free.isEmpty()) {
                     banner = "Свободных лидов нет. Импортируй базу или добавь вручную."
                     return@launch
                 }
+                // Один упавший запрос не должен уносить всю партию: подставляем заготовку.
                 val planned = free.map { lead ->
-                    lead to planner.compose(settings, lead, batchSession)
+                    val text = runCatching { planner.compose(settings, lead, batchSession) }
+                        .getOrElse { planner.fallback(lead) }
+                    lead.id to text
                 }
-                repo.createBatch(
-                    day = repo.todayKey(),
-                    messages = planned.map { PlannedMessage(it.first.id, it.second) },
-                )
-                refreshAll()
+                withContext(Dispatchers.IO) {
+                    repo.createBatch(
+                        day = repo.todayKey(),
+                        messages = planned.map { PlannedMessage(it.first, it.second) },
+                    )
+                }
+                refresh()
                 banner = "Партия готова: ${planned.size} сообщений."
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось собрать партию."
@@ -173,58 +235,80 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openChat(item: BatchItem): Boolean {
-        val phone = item.leadPhone?.filter { it.isDigit() } ?: return false
-        val text = Uri.encode(item.text)
-        return openWhatsapp(phone, text)
+        if (item.leadPhone.isNullOrBlank()) {
+            banner = "У этого лида нет телефона."
+            return false
+        }
+        return openWhatsapp(PhoneUtils.digits(item.leadPhone), Uri.encode(item.text))
     }
 
     fun openChatWith(phone: String?, text: String): Boolean {
-        val digits = phone?.filter { it.isDigit() } ?: return false
-        return openWhatsapp(digits, Uri.encode(text))
+        if (phone.isNullOrBlank()) {
+            banner = "У этого лида нет телефона."
+            return false
+        }
+        return openWhatsapp(PhoneUtils.digits(phone), Uri.encode(text))
     }
 
-    private fun openWhatsapp(digits: String, encodedText: String): Boolean = try {
-        val intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://wa.me/$digits?text=$encodedText"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        getApplication<Application>().startActivity(intent)
-        true
-    } catch (e: Exception) {
-        banner = "Не нашла WhatsApp на телефоне."
-        false
+    private fun openWhatsapp(digits: String, encodedText: String): Boolean {
+        if (digits.length < 10) {
+            banner = "Телефон лида не похож на номер."
+            return false
+        }
+        return try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/$digits?text=$encodedText"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            getApplication<Application>().startActivity(intent)
+            true
+        } catch (e: Exception) {
+            banner = "Не нашла WhatsApp на телефоне."
+            false
+        }
     }
 
     fun markItemSent(item: BatchItem) {
-        repo.markOutbound(item.leadId, item.text, item.leadChannel)
-        repo.updateBatchItem(item.id, "sent")
-        refreshAll()
-        banner = "Отмечено: ${item.leadName}."
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.markOutbound(item.leadId, item.text, item.leadChannel)
+                repo.updateBatchItem(item.id, "sent")
+            }
+            refresh()
+            banner = "Отмечено: ${item.leadName}."
+        }
     }
 
     fun skipItem(item: BatchItem) {
-        repo.updateBatchItem(item.id, "skipped")
-        refreshAll()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.updateBatchItem(item.id, "skipped") }
+            refresh()
+        }
     }
 
     fun updateItemText(item: BatchItem, text: String) {
-        repo.updateBatchItem(item.id, item.status, text)
-        refreshAll()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.updateBatchItem(item.id, item.status, text) }
+            refresh()
+        }
     }
 
-    fun approve(approval: Approval): Boolean {
-        val sent = openChatWith(approval.leadPhone, approval.draft)
-        if (sent) {
-            repo.markOutbound(approval.leadId, approval.draft, approval.leadChannel)
-            repo.setApprovalStatus(approval.id, "sent")
-            refreshAll()
+    fun approve(approval: Approval) {
+        if (!openChatWith(approval.leadPhone, approval.draft)) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.markOutbound(approval.leadId, approval.draft, approval.leadChannel)
+                repo.setApprovalStatus(approval.id, "sent")
+            }
+            refresh()
         }
-        return sent
     }
 
     fun dismissApproval(approval: Approval) {
-        repo.setApprovalStatus(approval.id, "skipped")
-        refreshAll()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.setApprovalStatus(approval.id, "skipped") }
+            refresh()
+        }
     }
 
     fun markContacted(lead: Lead) {
@@ -232,8 +316,10 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun followUpDone(lead: Lead) {
-        repo.markFollowedUp(lead.id)
-        refreshAll()
-        banner = "Второй заход отложен на 3 дня: ${lead.name}."
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.markFollowedUp(lead.id) }
+            refresh()
+            banner = "Второй заход отложен на 3 дня: ${lead.name}."
+        }
     }
 }
