@@ -12,16 +12,19 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
-import android.text.TextUtils
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
@@ -33,21 +36,31 @@ import com.rose.assistant.R
 import com.rose.assistant.RoseApplication
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.UiMessage
+import com.rose.assistant.data.ISLAND_LIMIT
+import com.rose.assistant.data.ISLAND_MINIMAL
+import com.rose.assistant.data.ISLAND_ROSE
+import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
- * Островок Rose поверх других приложений: лицо, статус и быстрый ввод команды.
- * Работает в одном процессе с приложением, поэтому команда уходит в тот же
- * RoseViewModel, даже когда экран Rose закрыт.
+ * Островок Rose поверх других приложений. Свёрнутый режим это компактный
+ * маскот и одна строка статуса. Тап раскрывает мини-чат: прозрачная панель
+ * со всей историей, полем ввода и микрофоном. Команды уходят в общий
+ * RoseViewModel, поэтому основное приложение открывать не нужно.
  */
 class IslandService : Service() {
 
@@ -57,14 +70,22 @@ class IslandService : Service() {
     private var root: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var avatar: AvatarView? = null
+    private var mascotView: MascotView? = null
     private var statusView: TextView? = null
-    private var detailView: TextView? = null
+    private var chatList: LinearLayout? = null
+    private var scroll: ScrollView? = null
     private var input: EditText? = null
     private var observer: Job? = null
+    private var roamJob: Job? = null
+    private var hideJob: Job? = null
     private var expanded = false
+    private var inForeground = false
+    private var settings = RoseSettings()
+    private var state: UiState? = null
     private var lastNotification = ""
-    private var lastState: UiState? = null
-    @Volatile private var inForeground = false
+    private var lastMessageId = -1L
+    private var userScrolledUp = false
+    private var roamPausedUntil = 0L
 
     private val rose: RoseViewModel
         get() = (application as RoseApplication).rose
@@ -72,6 +93,7 @@ class IslandService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        settings = SettingsStore(this).load()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,13 +130,13 @@ class IslandService : Service() {
         } else {
             0
         }
-        try {
+        return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
             inForeground = true
-            return true
+            true
         } catch (t: Throwable) {
             stopSelf()
-            return false
+            false
         }
     }
 
@@ -129,8 +151,7 @@ class IslandService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(6)
+            gravity = Gravity.TOP or Gravity.START
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -149,91 +170,141 @@ class IslandService : Service() {
     private fun build() {
         val container = root ?: return
         container.removeAllViews()
+        container.setBackgroundColor(0x00000000)
+        container.setOnClickListener(null)
         avatar = null
+        mascotView = null
         statusView = null
-        detailView = null
+        chatList = null
+        scroll = null
+        input = null
 
-        val panel = LinearLayout(this).apply {
-            orientation = if (expanded) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(
-                if (expanded) 0xF00D070A.toInt() else 0xF00D070A.toInt(),
-                24f,
-                0xFF5A1A28.toInt(),
-            )
-            setPadding(dp(if (expanded) 14 else 6), dp(6), dp(if (expanded) 12 else 8), dp(6))
-            if (expanded) {
-                setOnClickListener(null)
-            } else {
-                setOnClickListener { setExpanded(true) }
-            }
-        }
-
-        if (expanded) buildExpanded(panel) else buildCollapsed(panel)
-        container.addView(panel)
+        if (expanded) buildExpanded(container) else buildCollapsed(container)
         updateWindow()
-        lastState?.let { applyState(it) }
+        state?.let { applyState(it) }
+        setupRoam()
     }
 
-    private fun buildCollapsed(panel: LinearLayout) {
-        val face = AvatarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-        }
-        avatar = face
-        panel.addView(face)
+    private fun mascotSize(): Int = when (settings.islandSize.coerceIn(0, 2)) {
+        0 -> dp(26)
+        1 -> dp(36)
+        else -> dp(48)
+    }
 
-        val text = label("На связи", 12f, 0xFFF1E4E7.toInt()).apply {
-            maxWidth = dp(210)
+    private fun panelWidth(): Int = when (settings.islandSize.coerceIn(0, 2)) {
+        0 -> dp(292)
+        1 -> dp(330)
+        else -> dp(372)
+    }
+
+    private fun makeMascot(): View {
+        val size = mascotSize()
+        val view = if (settings.islandStyle == ISLAND_ROSE) {
+            AvatarView(this).also { avatar = it }
+        } else {
+            MascotView(this, if (settings.islandStyle == ISLAND_MINIMAL) ISLAND_MINIMAL else ISLAND_LIMIT)
+                .also { mascotView = it }
+        }
+        view.layoutParams = LinearLayout.LayoutParams(size, size)
+        return view
+    }
+
+    private fun buildCollapsed(container: FrameLayout) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
+            setPadding(dp(6), dp(4), dp(9), dp(4))
+            alpha = settings.islandOpacity.coerceIn(0.5f, 1f)
+            setOnTouchListener(DragTouch())
+        }
+        panel.addView(makeMascot())
+
+        val text = label("На связи", size = if (settings.islandSize == 0) 11f else 12f).apply {
+            maxWidth = panelWidth() - mascotSize() - dp(24)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, dp(6), 0)
+            setPadding(dp(7), 0, 0, 0)
         }
         statusView = text
-        panel.addView(text)
+        if (settings.islandShowReply) panel.addView(text)
+        else {
+            text.visibility = View.GONE
+            panel.addView(text)
+        }
 
-        panel.addView(
-            roundIcon("🎤") { startListening() },
-        )
+        container.setOnClickListener(null)
+        container.addView(panel)
+        container.post { applyPosition() }
     }
 
-    private fun buildExpanded(panel: LinearLayout) {
+    private fun buildExpanded(container: FrameLayout) {
+        userScrolledUp = false
+        lastMessageId = -1L
+        container.setBackgroundColor(0x55000000)
+        container.setOnClickListener { closeChat() }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = FrameLayout.LayoutParams(
+                panelWidth(),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = dp(34)
+            }
+            setOnClickListener { }
+        }
+        container.addView(panel)
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val face = AvatarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
-        }
-        avatar = face
-        header.addView(face)
-
+        header.addView(makeMascot())
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(9), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        titles.addView(label("ROSE", 11f, 0xFFE24A64.toInt()))
-        val status = label("На связи", 13f, 0xFFF1E4E7.toInt()).apply {
-            maxLines = 2
+        titles.addView(label("ROSE", 10f, 0xFFE24A64.toInt()))
+        val status = label("На связи", 12f, 0xFFF1E4E7.toInt()).apply {
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         statusView = status
         titles.addView(status)
         header.addView(titles)
-
         header.addView(label("×", 22f, 0xFFC9B2B8.toInt()).apply {
-            setPadding(dp(8), 0, dp(4), dp(6))
-            setOnClickListener { setExpanded(false) }
+            setPadding(dp(8), 0, dp(4), dp(4))
+            setOnClickListener { closeChat() }
         })
         panel.addView(header)
 
-        val detail = label("", 12f, 0xFFC9B2B8.toInt()).apply {
-            maxLines = 5
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(8), 0, dp(6))
+        val scroller = ScrollView(this).apply {
+            val height = when (settings.islandSize.coerceIn(0, 2)) {
+                0 -> dp(220)
+                1 -> dp(280)
+                else -> dp(340)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                height,
+            ).apply { topMargin = dp(6) }
+            setOnScrollChangeListener { _, _, _, _, _ ->
+                userScrolledUp = canScrollVertically(1)
+            }
         }
-        detailView = detail
-        panel.addView(detail)
+        scroll = scroller
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        chatList = list
+        scroller.addView(list)
+        panel.addView(scroller)
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -250,7 +321,7 @@ class IslandService : Service() {
             imeOptions = EditorInfo.IME_ACTION_SEND
             background = rounded(0xFF231317.toInt(), 18f, 0xFF4A202B.toInt())
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
                     send(this.text.toString())
@@ -262,42 +333,145 @@ class IslandService : Service() {
         }
         input = field
         row.addView(field)
-
-        row.addView(
-            roundIcon("↑") { send(field.text.toString()) },
-        )
-        row.addView(
-            roundIcon("🎤") { startListening() },
-        )
+        row.addView(roundIcon("↑") { send(field.text.toString()) })
+        row.addView(roundIcon("🎤") { startListening() })
         panel.addView(row)
 
         panel.addView(
-            label("«открой тикток и пролистай 10»", 10f, 0xFF7A6068.toInt()).apply {
-                setPadding(dp(2), dp(6), 0, 0)
-            },
+            label("Вся история. Основной чат открывать не надо.", 9f, 0xFF7A6068.toInt())
+                .apply { setPadding(dp(2), dp(5), 0, 0) },
         )
     }
 
-    private fun setExpanded(value: Boolean) {
-        if (expanded == value) return
-        expanded = value
+    private fun openChat() {
+        if (expanded) return
+        expanded = true
+        hideJob?.cancel()
+        roamJob?.cancel()
         build()
-        if (value) {
-            input?.requestFocus()
-        }
     }
 
-    private fun startListening() {
-        setExpanded(false)
-        rose.onIslandMic()
+    private fun closeChat() {
+        if (!expanded) return
+        expanded = false
+        build()
+        scheduleAutoHide()
     }
 
     private fun send(text: String) {
         val clean = text.trim()
         if (clean.isBlank()) return
         input?.setText("")
-        setExpanded(false)
+        closeChat()
         rose.onSendText(clean)
+    }
+
+    private fun startListening() {
+        closeChat()
+        rose.onIslandMic()
+    }
+
+    /** Перетаскивание свёрнутой пилюли. Тап без движения открывает мини-чат. */
+    private inner class DragTouch : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var moved = false
+
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            val lp = params ?: return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    moved = false
+                    roamJob?.cancel()
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (moved) {
+                        val view = root ?: return true
+                        val width = view.width
+                        val height = view.height
+                        lp.x = (startX + dx).toInt()
+                            .coerceIn(0, (screenWidth() - width).coerceAtLeast(0))
+                        lp.y = (startY + dy).toInt()
+                            .coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+                        runCatching { windowManager.updateViewLayout(view, lp) }
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        savePosition()
+                        roamPausedUntil = System.currentTimeMillis() + 120_000
+                    } else {
+                        openChat()
+                    }
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private fun savePosition() {
+        val view = root ?: return
+        val lp = params ?: return
+        val width = view.width.coerceAtLeast(1)
+        val height = view.height.coerceAtLeast(1)
+        val centerX = (lp.x + width / 2f) / screenWidth().coerceAtLeast(1)
+        val topY = lp.y.toFloat() / screenHeight().coerceAtLeast(1)
+        rose.setIslandPosition(centerX.coerceIn(0f, 1f), topY.coerceIn(0f, 1f))
+        settings = settings.copy(
+            islandX = centerX.coerceIn(0f, 1f),
+            islandY = topY.coerceIn(0f, 1f),
+        )
+    }
+
+    private fun applyPosition() {
+        val view = root ?: return
+        val lp = params ?: return
+        if (expanded) return
+        val width = view.width.coerceAtLeast(1)
+        val height = view.height.coerceAtLeast(1)
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = (screenWidth() * settings.islandX - width / 2f).toInt()
+            .coerceIn(0, (screenWidth() - width).coerceAtLeast(0))
+        lp.y = (screenHeight() * settings.islandY).toInt()
+            .coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(view, lp) }
+    }
+
+    private fun updateWindow() {
+        val view = root ?: return
+        val lp = params ?: return
+        if (expanded) {
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT
+            lp.x = 0
+            lp.y = 0
+            lp.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        } else {
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        }
+        runCatching { windowManager.updateViewLayout(view, lp) }
+        if (!expanded) view.post { applyPosition() }
     }
 
     private fun observe() {
@@ -309,33 +483,79 @@ class IslandService : Service() {
                     partial = rose.partial,
                     banner = rose.banner,
                     level = rose.level,
-                    lastReply = rose.messages.lastOrNull { !it.fromUser }?.text.orEmpty(),
+                    messages = rose.messages,
+                    settings = rose.settings,
                 )
             }.distinctUntilChanged().collect { applyState(it) }
         }
     }
 
-    private fun applyState(state: UiState) {
-        lastState = state
-        val text = when {
-            !state.banner.isNullOrBlank() -> state.banner
-            state.status == RoseStatus.LISTENING ->
-                if (state.partial.isBlank()) "Слушаю…" else state.partial
-            state.status == RoseStatus.THINKING -> "Думаю…"
-            state.status == RoseStatus.SPEAKING ->
-                state.lastReply.ifBlank { "Говорю…" }
-            else -> state.lastReply.ifBlank { "На связи" }
+    private fun applyState(newState: UiState) {
+        state = newState
+        val styleChanged = newState.settings.islandStyle != settings.islandStyle ||
+            newState.settings.islandSize != settings.islandSize ||
+            newState.settings.islandShowReply != settings.islandShowReply ||
+            newState.settings.islandOpacity != settings.islandOpacity ||
+            newState.settings.islandX != settings.islandX ||
+            newState.settings.islandY != settings.islandY
+        settings = newState.settings
+        if (styleChanged) {
+            build()
+            return
         }
+
+        val text = statusText(newState)
         statusView?.text = text
-        detailView?.text = state.lastReply
-        val emotion = when (state.status) {
-            RoseStatus.LISTENING -> AvatarEmotion.LISTENING
-            RoseStatus.THINKING -> AvatarEmotion.THINKING
-            RoseStatus.SPEAKING -> AvatarEmotion.TALKING
-            else -> emotionOf(state.lastReply)
-        }
-        avatar?.setState(emotion, if (state.status == RoseStatus.SPEAKING) state.level else 0f)
+        val emotion = emotionFor(newState)
+        val level = if (newState.status == RoseStatus.SPEAKING) newState.level else 0f
+        avatar?.setState(emotion, level, settings.islandAnimate)
+        mascotView?.setState(emotion, level, settings.islandAnimate)
         updateNotification(text)
+
+        if (expanded) {
+            val lastId = newState.messages.lastOrNull()?.id ?: -1L
+            if (lastId != lastMessageId) {
+                lastMessageId = lastId
+                renderChat(newState)
+            }
+        }
+
+        if (expanded && newState.status == RoseStatus.IDLE &&
+            !newState.lastReply.isNullOrBlank()
+        ) {
+            scheduleAutoHide()
+        } else {
+            hideJob?.cancel()
+        }
+        setupRoam()
+    }
+
+    private fun statusText(state: UiState): String {
+        if (!state.banner.isNullOrBlank()) return state.banner
+        return when (state.status) {
+            RoseStatus.LISTENING ->
+                if (state.partial.isBlank()) "Слушаю…" else state.partial
+            RoseStatus.THINKING -> "Думаю…"
+            RoseStatus.SPEAKING ->
+                if (settings.islandShowReply) {
+                    state.lastReply.orEmpty().ifBlank { "Говорю…" }
+                } else {
+                    "Говорю…"
+                }
+            RoseStatus.IDLE ->
+                if (settings.islandShowReply) {
+                    state.lastReply.orEmpty().ifBlank { "На связи" }
+                } else {
+                    "На связи"
+                }
+        }
+    }
+
+    private fun emotionFor(state: UiState): AvatarEmotion = when (state.status) {
+        RoseStatus.LISTENING -> AvatarEmotion.LISTENING
+        RoseStatus.THINKING -> AvatarEmotion.THINKING
+        RoseStatus.SPEAKING -> AvatarEmotion.TALKING
+        else -> emotionOf(state.lastReply.orEmpty())
     }
 
     private fun emotionOf(text: String): AvatarEmotion {
@@ -345,6 +565,93 @@ class IslandService : Service() {
             SAD.any { value.contains(it) } -> AvatarEmotion.SAD
             ANGRY.any { value.contains(it) } -> AvatarEmotion.ANGRY
             else -> AvatarEmotion.NEUTRAL
+        }
+    }
+
+    private fun renderChat(state: UiState) {
+        val list = chatList ?: return
+        list.removeAllViews()
+        val messages = state.messages
+        for (message in messages) {
+            list.addView(messageRow(message))
+        }
+        if (!userScrolledUp) {
+            scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun messageRow(message: UiMessage): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (message.fromUser) Gravity.END else Gravity.START
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        val bubble = TextView(this).apply {
+            text = message.text.ifBlank {
+                if (message.image != null) "[фото]" else "…"
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(if (message.fromUser) 0xFFFFE9EE.toInt() else 0xFFF1E4E7.toInt())
+            background = rounded(
+                if (message.fromUser) 0xFF6E0D20.toInt() else 0xFF231317.toInt(),
+                13f,
+                if (message.fromUser) 0xFF9E1230.toInt() else 0xFF3A1A24.toInt(),
+            )
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            maxWidth = panelWidth() - dp(54)
+        }
+        row.addView(bubble)
+        return row
+    }
+
+    private fun scheduleAutoHide() {
+        if (settings.islandAutoHide <= 0) return
+        hideJob?.cancel()
+        hideJob = scope.launch {
+            delay(settings.islandAutoHide * 1000L)
+            if (expanded) closeChat()
+        }
+    }
+
+    private fun setupRoam() {
+        roamJob?.cancel()
+        if (!settings.islandRoam || settings.islandStyle != ISLAND_LIMIT || expanded) return
+        roamJob = scope.launch {
+            while (isActive) {
+                delay(Random.nextLong(20_000L, 40_000L))
+                if (expanded || !settings.islandRoam) continue
+                if (System.currentTimeMillis() < roamPausedUntil) continue
+                if (rose.status != RoseStatus.IDLE) continue
+                val view = root ?: continue
+                val width = view.width
+                val height = view.height
+                if (width <= 0 || height <= 0) continue
+                val marginX = dp(12)
+                val topY = dp(44)
+                val bottomY = (screenHeight() - height - dp(90)).coerceAtLeast(topY)
+                val x = Random.nextBoolean().let { if (it) marginX else screenWidth() - width - marginX }
+                val y = Random.nextBoolean().let { if (it) topY else bottomY }
+                animateTo(
+                    x.coerceIn(0, (screenWidth() - width).coerceAtLeast(0)),
+                    y.coerceIn(0, (screenHeight() - height).coerceAtLeast(0)),
+                )
+            }
+        }
+    }
+
+    private suspend fun animateTo(targetX: Int, targetY: Int) {
+        val view = root ?: return
+        val lp = params ?: return
+        if (expanded) return
+        val startX = lp.x
+        val startY = lp.y
+        val steps = 18
+        for (index in 1..steps) {
+            val fraction = index / steps.toFloat()
+            lp.x = (startX + (targetX - startX) * fraction).toInt()
+            lp.y = (startY + (targetY - startY) * fraction).toInt()
+            runCatching { windowManager.updateViewLayout(view, lp) }
+            delay(45)
         }
     }
 
@@ -371,31 +678,18 @@ class IslandService : Service() {
         }
     }
 
-    private fun updateWindow() {
-        val view = root ?: return
-        val lp = params ?: return
-        if (expanded) {
-            lp.width = dp(330)
-            lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        } else {
-            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
-            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
-        }
-        runCatching { windowManager.updateViewLayout(view, lp) }
+    private fun panelColor(): Int {
+        val alpha = (settings.islandOpacity.coerceIn(0.5f, 1f) * 240).toInt()
+        return (alpha shl 24) or 0x0D070A
     }
 
-    private fun label(text: String, size: Float, color: Int) = TextView(this).apply {
-        this.text = text
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-        setTextColor(color)
-        includeFontPadding = false
-    }
+    private fun label(text: String, size: Float, color: Int = 0xFFF1E4E7.toInt()) =
+        TextView(this).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            setTextColor(color)
+            includeFontPadding = false
+        }
 
     private fun roundIcon(symbol: String, onClick: () -> Unit) = TextView(this).apply {
         text = symbol
@@ -417,6 +711,9 @@ class IslandService : Service() {
             if (stroke != 0) setStroke(dp(1), stroke)
         }
 
+    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
+
     private fun dp(value: Int): Int = dp(value.toFloat())
     private fun dp(value: Float): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP,
@@ -427,10 +724,10 @@ class IslandService : Service() {
     override fun onDestroy() {
         inForeground = false
         observer?.cancel()
+        roamJob?.cancel()
+        hideJob?.cancel()
         scope.cancel()
-        root?.let { view ->
-            runCatching { windowManager.removeView(view) }
-        }
+        root?.let { view -> runCatching { windowManager.removeView(view) } }
         root = null
         super.onDestroy()
     }
@@ -442,8 +739,12 @@ class IslandService : Service() {
         val partial: String,
         val banner: String?,
         val level: Float,
-        val lastReply: String,
-    )
+        val messages: List<UiMessage>,
+        val settings: RoseSettings,
+    ) {
+        val lastReply: String?
+            get() = messages.lastOrNull { !it.fromUser }?.text
+    }
 
     companion object {
         private const val CHANNEL = "rose_island"
@@ -457,13 +758,7 @@ class IslandService : Service() {
             val settings = SettingsStore(context).load()
             if (!settings.islandEnabled) return
             if (!Settings.canDrawOverlays(context)) return
-            try {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, IslandService::class.java),
-                )
-            } catch (_: Throwable) {
-            }
+            start(context)
         }
 
         fun start(context: Context) {

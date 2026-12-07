@@ -423,7 +423,21 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Быстрое сохранение настроек без перезагрузки голоса. */
+    fun updateSettings(transform: (RoseSettings) -> RoseSettings) {
+        settings = transform(settings)
+        store.save(settings)
+    }
+
     /** Островок с лицом: включение сразу поднимает или гасит службу. */
+    fun setIslandPosition(x: Float, y: Float) {
+        settings = settings.copy(
+            islandX = x.coerceIn(0f, 1f),
+            islandY = y.coerceIn(0f, 1f),
+        )
+        store.save(settings)
+    }
+
     fun setIslandEnabled(enabled: Boolean) {
         settings = settings.copy(islandEnabled = enabled)
         store.save(settings)
@@ -1150,7 +1164,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(userRow)
             status = RoseStatus.THINKING
             val text = runCatching {
-                RoseAgent(app, settings, client, goSessionId).run(task) { step -> banner = step }
+                RoseAgent(app, settings, client, goSessionId, settings.agentMaxSteps).run(task) { step -> banner = step }
             }.getOrElse { error ->
                 if (error is CancellationException) throw error
                 CrashLog.write("agent", "телефон: $error")

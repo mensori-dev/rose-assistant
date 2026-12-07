@@ -25,6 +25,7 @@ class RoseAgent(
     private val settings: RoseSettings,
     private val client: ChatClient,
     private val sessionId: String? = null,
+    private val maxSteps: Int = 30,
 ) {
 
     data class Action(
@@ -44,8 +45,13 @@ class RoseAgent(
         val history = mutableListOf<ChatMessage>()
         history += ChatMessage(role = "user", content = "Задача: $task")
         var emptyWaits = 0
+        var step = 0
+        var lastAction = ""
+        var lastScreen = ""
+        var repeats = 0
+        var stillScreen = 0
 
-        repeat(MAX_STEPS) { step ->
+        while (maxSteps <= 0 || step < maxSteps) {
             val screen = RoseEyes.read()
             val lines = screen?.lines.orEmpty()
                 .map { it.trim() }
@@ -59,10 +65,11 @@ class RoseAgent(
                 }
                 onProgress("Жду, пока экран прогрузится…")
                 delay(1400)
-                return@repeat
+                continue
             }
             emptyWaits = 0
-            onProgress("Смотрю экран, шаг ${step + 1} из $MAX_STEPS…")
+            val counter = if (maxSteps > 0) "шаг ${step + 1} из $maxSteps…" else "шаг ${step + 1}…"
+            onProgress("Смотрю экран, $counter")
             val full = lines.joinToString("\n")
             val snapshot = if (full.length > 3000) {
                 full.take(1200) + "\n…\n" + full.takeLast(1800)
@@ -88,8 +95,29 @@ class RoseAgent(
                     role = "user",
                     content = "Это не JSON. Верни ровно один JSON-объект, без текста вокруг.",
                 )
-                return@repeat
+                step++
+                continue
             }
+
+            val signature = action.action + "|" + action.text + "|" + action.app
+            if (snapshot == lastScreen) {
+                stillScreen++
+                if (stillScreen >= 5) {
+                    return "Застряла: экран не меняется пять шагов подряд. Остановилась."
+                }
+            } else {
+                stillScreen = 0
+            }
+            if (signature == lastAction && snapshot == lastScreen) {
+                repeats++
+                if (repeats >= 2) {
+                    return "Застряла: три раза подряд одно и то же, экран не меняется. Остановилась."
+                }
+            } else {
+                repeats = 0
+            }
+            lastAction = signature
+            lastScreen = snapshot
 
             when (action.action) {
                 "done" -> return action.message.ifBlank { "Готово." }
@@ -108,8 +136,13 @@ class RoseAgent(
                     delay(700)
                 }
             }
+            step++
         }
-        return "Остановилась после $MAX_STEPS шагов. Проверь экран: что успела, то сделала."
+        return if (maxSteps > 0) {
+            "Остановилась после $maxSteps шагов. Проверь экран: что успела, то сделала."
+        } else {
+            "Остановилась. Проверь экран: что успела, то сделала."
+        }
     }
 
     private suspend fun execute(action: Action, packageName: String): String = when (action.action) {
@@ -216,7 +249,6 @@ class RoseAgent(
     }
 
     private companion object {
-        const val MAX_STEPS = 10
         const val DANGER_PREFIX = "СТОП: "
 
         val PROMPT = """

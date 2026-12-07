@@ -19,6 +19,20 @@ data class RoseSettings(
     val wakeEnabled: Boolean = false,
     /** Островок с лицом поверх других приложений. */
     val islandEnabled: Boolean = false,
+    val islandStyle: String = ISLAND_LIMIT,
+    /** 0 маленький, 1 средний, 2 большой. */
+    val islandSize: Int = 0,
+    val islandOpacity: Float = 0.94f,
+    /** Позиция центра пилюли: 0..1 по ширине и высоте экрана. */
+    val islandX: Float = 0.35f,
+    val islandY: Float = 0.05f,
+    /** Секунды до сворачивания мини-чата, 0 значит никогда. */
+    val islandAutoHide: Int = 0,
+    val islandShowReply: Boolean = false,
+    val islandAnimate: Boolean = true,
+    val islandRoam: Boolean = true,
+    /** Лимит шагов агента, -1 значит без лимита. */
+    val agentMaxSteps: Int = 30,
     /** Своё распознавание речи на телефоне: без Google и его писков. */
     val offlineAsr: Boolean = true,
     /** GitHub для вайбкодинга с телефона: токен, репозиторий, ветка. */
@@ -32,6 +46,10 @@ data class RoseSettings(
 
 const val VOICE_SYSTEM = "system"
 const val VOICE_PIPER = "piper"
+
+const val ISLAND_LIMIT = "limit"
+const val ISLAND_ROSE = "rose"
+const val ISLAND_MINIMAL = "minimal"
 
 const val DEFAULT_PERSONALITY: String =
     "Ты Rose, мой личный ассистент. Говоришь по-русски, живо и по-человечески, " +
@@ -94,6 +112,16 @@ class SettingsStore(context: Context) {
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
             islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
+            islandStyle = prefs.getString(KEY_ISLAND_STYLE, ISLAND_LIMIT) ?: ISLAND_LIMIT,
+            islandSize = prefs.getInt(KEY_ISLAND_SIZE, 0),
+            islandOpacity = prefs.getFloat(KEY_ISLAND_OPACITY, 0.94f),
+            islandX = prefs.getFloat(KEY_ISLAND_X, 0.35f),
+            islandY = prefs.getFloat(KEY_ISLAND_Y, 0.05f),
+            islandAutoHide = prefs.getInt(KEY_ISLAND_AUTOHIDE, 0),
+            islandShowReply = prefs.getBoolean(KEY_ISLAND_REPLY, false),
+            islandAnimate = prefs.getBoolean(KEY_ISLAND_ANIMATE, true),
+            islandRoam = prefs.getBoolean(KEY_ISLAND_ROAM, true),
+            agentMaxSteps = prefs.getInt(KEY_AGENT_STEPS, 30),
             offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
             githubToken = prefs.getString(KEY_GH_TOKEN, "") ?: "",
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
@@ -150,6 +178,16 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
             .putBoolean(KEY_ISLAND, settings.islandEnabled)
+            .putString(KEY_ISLAND_STYLE, settings.islandStyle)
+            .putInt(KEY_ISLAND_SIZE, settings.islandSize)
+            .putFloat(KEY_ISLAND_OPACITY, settings.islandOpacity)
+            .putFloat(KEY_ISLAND_X, settings.islandX)
+            .putFloat(KEY_ISLAND_Y, settings.islandY)
+            .putInt(KEY_ISLAND_AUTOHIDE, settings.islandAutoHide)
+            .putBoolean(KEY_ISLAND_REPLY, settings.islandShowReply)
+            .putBoolean(KEY_ISLAND_ANIMATE, settings.islandAnimate)
+            .putBoolean(KEY_ISLAND_ROAM, settings.islandRoam)
+            .putInt(KEY_AGENT_STEPS, settings.agentMaxSteps)
             .putBoolean(KEY_OFFLINE_ASR, settings.offlineAsr)
             .putString(KEY_GH_TOKEN, settings.githubToken)
             .putString(KEY_GH_REPO, settings.githubRepo)
@@ -170,6 +208,16 @@ class SettingsStore(context: Context) {
         const val KEY_READ_DIGEST = "read_digest"
         const val KEY_WAKE = "wake_enabled"
         const val KEY_ISLAND = "island_enabled"
+        const val KEY_ISLAND_STYLE = "island_style"
+        const val KEY_ISLAND_SIZE = "island_size"
+        const val KEY_ISLAND_OPACITY = "island_opacity"
+        const val KEY_ISLAND_X = "island_x"
+        const val KEY_ISLAND_Y = "island_y"
+        const val KEY_ISLAND_AUTOHIDE = "island_autohide"
+        const val KEY_ISLAND_REPLY = "island_reply"
+        const val KEY_ISLAND_ANIMATE = "island_animate"
+        const val KEY_ISLAND_ROAM = "island_roam"
+        const val KEY_AGENT_STEPS = "agent_max_steps"
         const val KEY_OFFLINE_ASR = "offline_asr"
         const val KEY_GH_TOKEN = "github_token"
         const val KEY_GH_REPO = "github_repo"

@@ -73,6 +73,9 @@ import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.ALL_MODEL_IDS
+import com.rose.assistant.data.ISLAND_LIMIT
+import com.rose.assistant.data.ISLAND_MINIMAL
+import com.rose.assistant.data.ISLAND_ROSE
 import com.rose.assistant.data.ModelOption
 import com.rose.assistant.data.RECOMMENDED_MODELS
 import com.rose.assistant.data.RoseSettings
@@ -673,6 +676,171 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 checked = settings.islandEnabled,
                 onChange = vm::setIslandEnabled,
             )
+
+            Text(
+                text = "Маскот",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
+            VoiceRow(
+                label = "Лимитоед (жук)",
+                selected = settings.islandStyle == ISLAND_LIMIT,
+                onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_LIMIT) } },
+            )
+            VoiceRow(
+                label = "Rose (готическое лицо)",
+                selected = settings.islandStyle == ISLAND_ROSE,
+                onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_ROSE) } },
+            )
+            VoiceRow(
+                label = "Минимал (значок)",
+                selected = settings.islandStyle == ISLAND_MINIMAL,
+                onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_MINIMAL) } },
+            )
+
+            Text(
+                text = "Размер",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChoiceChip("S", settings.islandSize == 0) {
+                    vm.updateSettings { it.copy(islandSize = 0) }
+                }
+                ChoiceChip("M", settings.islandSize == 1) {
+                    vm.updateSettings { it.copy(islandSize = 1) }
+                }
+                ChoiceChip("L", settings.islandSize == 2) {
+                    vm.updateSettings { it.copy(islandSize = 2) }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Прозрачность",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = settings.islandOpacity.coerceIn(0.6f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandOpacity = value) }
+                    },
+                    valueRange = 0.6f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+                Text(
+                    text = "${(settings.islandOpacity * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text = "Сворачивать чат",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChoiceChip("Никогда", settings.islandAutoHide == 0) {
+                    vm.updateSettings { it.copy(islandAutoHide = 0) }
+                }
+                ChoiceChip("5 с", settings.islandAutoHide == 5) {
+                    vm.updateSettings { it.copy(islandAutoHide = 5) }
+                }
+                ChoiceChip("15 с", settings.islandAutoHide == 15) {
+                    vm.updateSettings { it.copy(islandAutoHide = 15) }
+                }
+                ChoiceChip("60 с", settings.islandAutoHide == 60) {
+                    vm.updateSettings { it.copy(islandAutoHide = 60) }
+                }
+            }
+
+            SwitchLine(
+                label = "Показывать последний ответ",
+                checked = settings.islandShowReply,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(islandShowReply = value) }
+                },
+            )
+            SwitchLine(
+                label = "Анимация маскота",
+                checked = settings.islandAnimate,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(islandAnimate = value) }
+                },
+            )
+            SwitchLine(
+                label = "Жук гуляет сам",
+                checked = settings.islandRoam,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(islandRoam = value) }
+                },
+            )
+            TextButton(
+                onClick = {
+                    vm.updateSettings { it.copy(islandX = 0.35f, islandY = 0.05f) }
+                },
+            ) {
+                Text("Сбросить позицию островка")
+            }
+
+            Text(
+                text = "Лимит шагов агента",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChoiceChip("10", settings.agentMaxSteps == 10) {
+                    vm.updateSettings { it.copy(agentMaxSteps = 10) }
+                }
+                ChoiceChip("30", settings.agentMaxSteps == 30) {
+                    vm.updateSettings { it.copy(agentMaxSteps = 30) }
+                }
+                ChoiceChip("100", settings.agentMaxSteps == 100) {
+                    vm.updateSettings { it.copy(agentMaxSteps = 100) }
+                }
+                ChoiceChip("Без лимита", settings.agentMaxSteps == -1) {
+                    vm.updateSettings { it.copy(agentMaxSteps = -1) }
+                }
+            }
+            Text(
+                text = "Без лимита: сторож всё равно остановит, если экран не меняется " +
+                    "три шага подряд.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+
             Button(
                 onClick = {
                     context.startActivity(
@@ -1134,6 +1302,32 @@ private val API_PRESETS = listOf(
         "@cf/zai-org/glm-4.7-flash",
     ),
 )
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            )
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 1f else 0.45f),
+                shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
 
 @Composable
 private fun PresetChip(label: String, onClick: () -> Unit) {

@@ -31,17 +31,19 @@ class AvatarView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var emotion = AvatarEmotion.NEUTRAL
     private var level = 0f
+    private var animate = true
 
     init {
         contentDescription = "Rose"
         setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
-    fun setState(newEmotion: AvatarEmotion, newLevel: Float) {
+    fun setState(newEmotion: AvatarEmotion, newLevel: Float, animate: Boolean = true) {
         val clamped = newLevel.coerceIn(0f, 1f)
-        if (emotion == newEmotion && abs(level - clamped) < 0.02f) return
+        if (emotion == newEmotion && abs(level - clamped) < 0.02f && this.animate == animate) return
         emotion = newEmotion
         level = clamped
+        this.animate = animate
         invalidate()
     }
 
@@ -68,7 +70,7 @@ class AvatarView(context: Context) : View(context) {
         drawFeatures(canvas, cx, cy, s)
 
         canvas.restore()
-        if (isAttachedToWindow) postInvalidateDelayed(90)
+        if (animate && isAttachedToWindow) postInvalidateDelayed(90)
     }
 
     private fun drawBackground(canvas: Canvas, cx: Float, cy: Float, s: Float) {
@@ -206,7 +208,7 @@ class AvatarView(context: Context) : View(context) {
     }
 
     private fun drawFeatures(canvas: Canvas, cx: Float, cy: Float, s: Float) {
-        val blink = blinkAmount()
+        val blink = if (animate) blinkAmount() else 0f
         val eyeY = cy - s * 0.035f
         val eyeDx = s * 0.085f
         val eyeW = s * 0.075f
