@@ -364,18 +364,19 @@ class SalesRepository(context: Context) {
         db.readableDatabase.rawQuery("SELECT * FROM leads ORDER BY created_at ASC", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val lead = cursor.toLead()
+                val phone = lead.phone.orEmpty()
                 val row = listOf(
                     lead.name,
                     lead.channel,
-                    lead.phone.orEmpty(),
+                    if (phone.isNotBlank()) "'$phone" else "",
                     lead.city,
                     lead.niche,
                     lead.site,
                     lead.address,
                     lead.status,
                     lead.notes,
-                    (lead.lastOutAt ?: 0).toString(),
-                    (lead.nextFollowUpAt ?: 0).toString(),
+                    dateCell(lead.lastOutAt),
+                    dateCell(lead.nextFollowUpAt),
                 )
                 out.append(row.joinToString(",") { csvCell(it) }).append('\n')
             }
@@ -385,8 +386,15 @@ class SalesRepository(context: Context) {
         } ?: throw IllegalStateException("Не смогла записать таблицу.")
     }
 
-    private fun csvCell(value: String): String =
-        "\"" + value.replace("\"", "\"\"") + "\""
+    private fun csvCell(value: String): String {
+        val safe = if (value.isNotEmpty() && value.first() in "=+-@") "'$value" else value
+        return "\"" + safe.replace("\"", "\"\"") + "\""
+    }
+
+    private fun dateCell(value: Long?): String {
+        if (value == null || value == 0L) return ""
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(value))
+    }
 
     // ---------- Партии ----------
 

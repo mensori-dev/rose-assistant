@@ -568,6 +568,9 @@ class IslandService : Service() {
     }
 
     private fun statusText(state: UiState): String {
+        if (state.status == RoseStatus.SPEAKING && state.narration.isNotBlank()) {
+            return state.narration
+        }
         if (!state.banner.isNullOrBlank()) return state.banner
         return when (state.status) {
             RoseStatus.LISTENING ->

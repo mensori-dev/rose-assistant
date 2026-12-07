@@ -456,7 +456,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearMemory() {
-        memory.clearFacts()
+        memory.clear()
         memoryRevision++
     }
 
@@ -582,8 +582,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Микрофон островка: распознанное сразу отправляется командой. */
     fun onIslandMic() {
-        if (status == RoseStatus.THINKING) {
+        if (status == RoseStatus.THINKING || !settings.isConfigured) {
             directDictation = false
+            if (!settings.isConfigured) onMicTap()
             return
         }
         directDictation = true
@@ -710,8 +711,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         fun answer(text: String) = answerTo(raw, text)
 
         // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
-        if (body == "забудь всё" || body == "очисти память" || body == "забудь все") {
-            memory.clearFacts()
+        val cleanBody = body.trim('!', '.', ',', ' ')
+        if (cleanBody == "забудь всё" || cleanBody == "очисти память" || cleanBody == "забудь все") {
+            memory.clear()
+            memoryRevision++
             answer("Память очистила.")
             return true
         }
@@ -735,17 +738,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val alias = match.groupValues[1].trim()
             val target = match.groupValues[2].trim()
             if (alias.isNotBlank() && target.isNotBlank()) {
-                store.putAlias(alias, target)
-                answer("Запомнила: «$alias» это $target.")
+                if (InstalledApps.find(getApplication(), target) != null) {
+                    store.putAlias(alias, target)
+                    answer("Запомнила: «$alias» это $target.")
+                } else {
+                    memory.addFact("$alias это $target")
+                    memoryRevision++
+                    answer("Запомнила: $alias это $target.")
+                }
                 return true
             }
         }
 
         // «Запомни: я люблю кофе без сахара» — факт в память.
         if (body.startsWith("запомни ") || body.startsWith("запомни:")) {
-            val fact = body.substringAfter("запомни").trim().trimStart(':', ',').trim()
+            val fact = raw.replaceFirst(
+                Regex("^.*?запомни[:,\\s]*", RegexOption.IGNORE_CASE),
+                "",
+            ).trim()
             if (fact.isNotBlank()) {
                 memory.addFact(fact)
+                memoryRevision++
                 answer("Запомнила: $fact.")
                 return true
             }
@@ -754,8 +767,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         ALIAS_FORGET.find(raw.trim())?.let { match ->
             val alias = match.groupValues[1].trim()
             if (alias.isNotBlank()) {
-                store.removeAlias(alias)
-                answer("Забыла про «$alias».")
+                if (store.aliases().containsKey(com.rose.assistant.data.aliasKey(alias))) {
+                    store.removeAlias(alias)
+                    answer("Забыла про «$alias».")
+                } else {
+                    answer("Такого названия не помню.")
+                }
                 return true
             }
         }
@@ -1078,8 +1095,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Озвучить шаг и, если включено зрение, коротко прокомментировать экран. */
     private suspend fun narrateStep(action: String) {
         if (!settings.narrateSteps) return
-        val line = if (settings.liveVision) {
-            ScreenNarrator(getApplication(), settings, client).look(action)
+        val live = settings.liveVision && !isPrivateScreen()
+        val line = if (live) {
+            ScreenNarrator(getApplication(), settings, client, goSessionId).look(action)
         } else {
             action
         }
@@ -1088,11 +1106,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         narration = ""
     }
 
+    /** Банки, платежи и неизвестные экраны не отправляем зрению. */
+    private suspend fun isPrivateScreen(): Boolean {
+        val pkg = RoseEyes.currentPackage().orEmpty()
+        return pkg.isBlank() || DangerousActions.isDangerousPackage(pkg)
+    }
+
     /** Сказать и дождаться, пока договорит: иначе следующая фраза оборвёт. */
     private suspend fun speakAndWait(text: String) {
         if (text.isBlank()) return
         status = RoseStatus.SPEAKING
-        withTimeoutOrNull(20_000) {
+        val finished = withTimeoutOrNull(20_000) {
             suspendCancellableCoroutine { cont ->
                 Voice.speak(
                     getApplication(),
@@ -1101,6 +1125,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     done = { if (cont.isActive) cont.resume(Unit) },
                 )
             }
+        }
+        if (finished == null) {
+            CrashLog.write("voice", "narration timeout, stop")
+            Voice.stop()
         }
         if (status == RoseStatus.SPEAKING) status = RoseStatus.THINKING
     }
@@ -1669,7 +1697,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 history = listOf(ChatMessage(role = "user", content = prompt)),
                 sessionId = goSessionId,
             )
-        }.getOrNull()
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            null
+        }
     }
 
     private fun sendToRose(text: String, image: String? = null) {

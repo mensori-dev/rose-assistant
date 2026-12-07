@@ -55,11 +55,11 @@ class RoseAgent(
         var repeats = 0
         var stillScreen = 0
         var parseFails = 0
-        var executed = 0
+        var successes = 0
         var scrolled = 0
 
         while (maxSteps <= 0 || step < maxSteps) {
-            if (maxSteps <= 0 && step >= MAX_ABSOLUTE_STEPS) {
+            if (step >= MAX_ABSOLUTE_STEPS) {
                 return "Остановилась: слишком много шагов. Проверь экран."
             }
             val screen = RoseEyes.read()
@@ -143,7 +143,7 @@ class RoseAgent(
 
             when (action.action) {
                 "done" -> {
-                    if (executed == 0) {
+                    if (successes == 0) {
                         return "Я не сделала ни одного действия. Проверь, что приложение " +
                             "открылось и доступность включена."
                     }
@@ -165,10 +165,14 @@ class RoseAgent(
                         return result.removePrefix(DANGER_PREFIX)
                     }
                     if (action.action != "wait") {
-                        executed++
-                        if (action.action == "scroll" && !result.startsWith("Экран не изменился")) {
-                            scrolled++
-                        }
+                        val success = !result.startsWith("Ошибка") &&
+                            !result.startsWith("Экран не изменился") &&
+                            !result.contains("не нашла") &&
+                            !result.contains("не нажимается") &&
+                            !result.contains("не открылся") &&
+                            !result.contains("не указан")
+                        if (success) successes++
+                        if (action.action == "scroll" && success) scrolled++
                         onStepDone(progressText(action))
                     }
                     history += ChatMessage(role = "user", content = "Результат: $result")
@@ -187,9 +191,13 @@ class RoseAgent(
     private suspend fun execute(action: Action, packageName: String): String = when (action.action) {
         "tap" -> {
             val text = action.text.trim()
+            val livePackage = RoseEyes.currentPackage().orEmpty()
+            val blocked = DangerousActions.isDangerousPackage(packageName) ||
+                DangerousActions.isDangerousPackage(livePackage) ||
+                packageName.isBlank() || livePackage.isBlank()
             when {
                 text.isBlank() -> "Не указан текст для нажатия."
-                DangerousActions.isDangerousPackage(packageName) || packageName.isBlank() ->
+                blocked ->
                     "$DANGER_PREFIX Это банк, платёжное приложение или неизвестный экран. " +
                         "Сама не нажимаю: сделай это сам."
                 DangerousActions.isDangerous(text) ->
@@ -200,9 +208,13 @@ class RoseAgent(
         }
 
         "type" -> {
+            val livePackage = RoseEyes.currentPackage().orEmpty()
+            val blocked = DangerousActions.isDangerousPackage(packageName) ||
+                DangerousActions.isDangerousPackage(livePackage) ||
+                packageName.isBlank() || livePackage.isBlank()
             when {
                 action.text.isBlank() -> "Не указан текст."
-                DangerousActions.isDangerousPackage(packageName) || packageName.isBlank() ->
+                blocked ->
                     "$DANGER_PREFIX В банке, платёжном приложении или неизвестном экране " +
                         "я не печатаю. Сделай сам."
                 else -> RoseEyes.type(action.text)

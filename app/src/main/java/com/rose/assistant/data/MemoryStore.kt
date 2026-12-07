@@ -18,11 +18,11 @@ class MemoryStore(context: Context) {
             .toList()
 
     fun addFact(fact: String) {
-        val clean = fact.replace(Regex("\\s+"), " ").trim()
+        val clean = fact.replace(Regex("\\s+"), " ").trim().take(200)
         if (clean.isBlank()) return
         val current = facts()
         if (current.any { it.equals(clean, ignoreCase = true) }) return
-        saveFacts(current + clean)
+        saveFacts((current + clean).takeLast(100))
     }
 
     fun removeFact(fact: String) {
@@ -31,6 +31,10 @@ class MemoryStore(context: Context) {
     }
 
     fun clearFacts() = saveFacts(emptyList())
+
+    fun clear() {
+        prefs.edit().remove(KEY_FACTS).remove(KEY_SUMMARY).apply()
+    }
 
     fun summary(): String = prefs.getString(KEY_SUMMARY, "").orEmpty().trim()
 

@@ -6,6 +6,9 @@ import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.RoseSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Живые глаза: смотрит на экран и возвращает одну короткую фразу для озвучки.
@@ -15,6 +18,7 @@ class ScreenNarrator(
     private val context: Context,
     private val settings: RoseSettings,
     private val client: ChatClient,
+    private val sessionId: String? = null,
 ) {
 
     suspend fun look(action: String): String {
@@ -39,30 +43,50 @@ class ScreenNarrator(
 
         val shot = runCatching { RoseEyes.screenshot(context, 720) }.getOrNull()
         val base64 = shot?.let { file ->
-            runCatching { Base64.encodeToString(file.readBytes(), Base64.NO_WRAP) }.getOrNull()
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                }.getOrNull()
+            }
         }
         if (base64 != null) {
-            val reply = runCatching {
+            val reply = try {
                 client.complete(
                     settings = visionSettings,
                     history = listOf(ChatMessage(role = "user", content = prompt, imageBase64 = base64)),
+                    sessionId = sessionId,
                     capabilities = null,
                 )
-            }.getOrNull()
-            if (!reply.isNullOrBlank()) return clean(reply)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (!reply.isNullOrBlank()) {
+                val cleaned = clean(reply)
+                if (cleaned.isNotBlank()) return cleaned
+            }
         }
 
         if (text.isNotBlank()) {
             val textPrompt = "Экран Android. $action. Одной короткой фразой по-русски, " +
                 "максимум 12 слов: что видно и лёгкий комментарий. Только по тексту.\n\n$text"
-            val reply = runCatching {
+            val reply = try {
                 client.complete(
                     settings = visionSettings,
                     history = listOf(ChatMessage(role = "user", content = textPrompt)),
+                    sessionId = sessionId,
                     capabilities = null,
                 )
-            }.getOrNull()
-            if (!reply.isNullOrBlank()) return clean(reply)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (!reply.isNullOrBlank()) {
+                val cleaned = clean(reply)
+                if (cleaned.isNotBlank()) return cleaned
+            }
         }
         return fallback(action, text)
     }
