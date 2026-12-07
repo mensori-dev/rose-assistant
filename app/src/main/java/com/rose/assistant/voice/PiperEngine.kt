@@ -10,11 +10,15 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
+import com.rose.assistant.CrashLog
 import java.io.File
 
 /**
  * Живой голос Rose: Piper Ирина на sherpa-onnx, полностью на телефоне.
  * Синтез и воспроизведение блокирующие, вызывать с IO-диспетчера.
+ *
+ * Любая ошибка возвращается строкой, а не бросается: озвучка не должна
+ * ронять разговор, вызывающая сторона переключится на системный голос.
  */
 object PiperEngine {
 
@@ -30,104 +34,125 @@ object PiperEngine {
     fun isInstalled(context: Context): Boolean =
         File(modelDir(context), MODEL_FILE).exists()
 
+    /** null если движок готов, иначе человеческая причина. */
     @Synchronized
-    fun ensureLoaded(context: Context): Boolean {
-        tts?.let { return true }
-        if (!isInstalled(context)) return false
+    fun ensureLoaded(context: Context): String? {
+        tts?.let { return null }
+        if (!isInstalled(context)) return "голос не скачан"
         return try {
             if (!phonemizerReady) {
-                piperPhonemizeInitialize(context.applicationContext)
+                CrashLog.write("piper", "init phonemizer")
+                val code = piperPhonemizeInitialize(context.applicationContext)
+                if (code != 0) return "фонемизатор не поднялся, код $code"
                 phonemizerReady = true
             }
-            val config = getOfflineTtsConfig(
-                modelDir = modelDir(context).absolutePath,
-                modelName = MODEL_FILE,
-                numThreads = 2,
+            CrashLog.write("piper", "init model")
+            val engine = OfflineTts(
+                config = getOfflineTtsConfig(
+                    modelDir = modelDir(context).absolutePath,
+                    modelName = MODEL_FILE,
+                    numThreads = 2,
+                ),
             )
-            tts = OfflineTts(config = config)
-            true
-        } catch (e: Exception) {
+            tts = engine
+            CrashLog.write("piper", "model ready, sr=${engine.sampleRate()}")
+            null
+        } catch (t: Throwable) {
+            CrashLog.write("piper", "init failed: $t")
             tts = null
             phonemizerReady = false
-            false
+            "движок не поднялся: ${t.javaClass.simpleName}: ${t.message}"
         }
     }
 
-    fun speak(context: Context, text: String, rate: Float, onDone: () -> Unit) {
+    /**
+     * Говорит текст живым голосом. Возвращает null при успехе,
+     * иначе причину, чтобы Voice переключился на системный голос.
+     */
+    fun speak(context: Context, text: String, rate: Float, onDone: () -> Unit): String? {
         stopRequested = false
-        if (!ensureLoaded(context)) {
+        val loadError = ensureLoaded(context)
+        if (loadError != null) {
             onDone()
-            return
+            return loadError
         }
         val engine = tts
         if (engine == null) {
             onDone()
-            return
+            return "движок пропал"
         }
         var track: AudioTrack? = null
+        var error: String? = null
         try {
             val voice = engine.lang().ifBlank { "ru" }
-            val phonemized = piperPhonemizeText(clean(text), voice) ?: run {
-                onDone()
-                return
-            }
-            val codepoints = Array(phonemized.numSentences) { index ->
-                phonemized.getPhonemes(index)
-            }
-            phonemized.close()
-
-            val sampleRate = engine.sampleRate()
-            val minBuffer = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT,
-            )
-            val buffer = if (minBuffer > 0) minBuffer * 2 else 32768
-
-            val attributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setSampleRate(sampleRate)
-                .build()
-
-            val player = AudioTrack(
-                attributes,
-                format,
-                buffer,
-                AudioTrack.MODE_STREAM,
-                AudioManager.AUDIO_SESSION_ID_GENERATE,
-            )
-            track = player
-            currentTrack = player
-            player.play()
-
-            val audio = engine.generateWithConfigAndCallback(
-                text = "",
-                config = GenerationConfig(speed = rate, phonemeCodepoints = codepoints),
-            ) { samples ->
-                if (stopRequested) {
-                    0
-                } else {
-                    player.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                    1
+            CrashLog.write("piper", "phonemize start, voice=$voice")
+            val phonemized = piperPhonemizeText(clean(text), voice)
+            if (phonemized == null) {
+                error = "фонемизатор вернул пустоту"
+            } else {
+                val codepoints = try {
+                    Array(phonemized.numSentences) { index -> phonemized.getPhonemes(index) }
+                } finally {
+                    phonemized.close()
                 }
-            }
+                CrashLog.write("piper", "phonemes ready, sentences=${codepoints.size}")
 
-            // Ждём, пока доиграет то, что уже в буфере.
-            val totalFrames = audio.samples.size
-            val deadline = System.currentTimeMillis() + 20_000
-            while (!stopRequested &&
-                player.playbackHeadPosition < totalFrames &&
-                System.currentTimeMillis() < deadline
-            ) {
-                Thread.sleep(40)
+                val sampleRate = engine.sampleRate()
+                val minBuffer = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_FLOAT,
+                )
+                val buffer = if (minBuffer > 0) minBuffer * 2 else 32768
+
+                val attributes = AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+                val format = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setSampleRate(sampleRate)
+                    .build()
+
+                val player = AudioTrack(
+                    attributes,
+                    format,
+                    buffer,
+                    AudioTrack.MODE_STREAM,
+                    AudioManager.AUDIO_SESSION_ID_GENERATE,
+                )
+                track = player
+                currentTrack = player
+                player.play()
+                CrashLog.write("piper", "playback start, sr=$sampleRate")
+
+                val audio = engine.generateWithConfigAndCallback(
+                    text = "",
+                    config = GenerationConfig(speed = rate, phonemeCodepoints = codepoints),
+                ) { samples ->
+                    if (stopRequested) {
+                        0
+                    } else {
+                        player.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                        1
+                    }
+                }
+
+                // Ждём, пока доиграет то, что уже в буфере.
+                val totalFrames = audio.samples.size
+                val deadline = System.currentTimeMillis() + 20_000
+                while (!stopRequested &&
+                    player.playbackHeadPosition < totalFrames &&
+                    System.currentTimeMillis() < deadline
+                ) {
+                    Thread.sleep(40)
+                }
+                CrashLog.write("piper", "playback done, frames=$totalFrames")
             }
-        } catch (e: Exception) {
-            // Тихо: озвучка не должна ронять разговор.
+        } catch (t: Throwable) {
+            CrashLog.write("piper", "speak failed: $t")
+            error = "ошибка голоса: ${t.javaClass.simpleName}: ${t.message}"
         } finally {
             currentTrack = null
             try {
@@ -140,6 +165,7 @@ object PiperEngine {
             }
             onDone()
         }
+        return error
     }
 
     fun stop() {

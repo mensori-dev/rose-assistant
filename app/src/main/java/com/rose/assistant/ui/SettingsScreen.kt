@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rose.assistant.CrashLog
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
@@ -541,6 +542,28 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     color = Color(0xFFE86A8A),
                     modifier = Modifier.padding(top = 8.dp),
                 )
+            }
+
+            SectionTitle("Если что-то сломалось")
+
+            Text(
+                text = "Rose ведёт журнал на телефоне: озвучка, микрофон, падения. " +
+                    "Если что-то не работает, отправь его, и я разберусь без кабеля.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+            TextButton(
+                onClick = {
+                    val log = CrashLog.readTail(context)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Rose: лог")
+                        putExtra(Intent.EXTRA_TEXT, log.ifBlank { "Лог пуст." })
+                    }
+                    context.startActivity(Intent.createChooser(send, "Отправить лог"))
+                },
+            ) {
+                Text("Отправить лог")
             }
 
             Spacer(Modifier.height(32.dp))

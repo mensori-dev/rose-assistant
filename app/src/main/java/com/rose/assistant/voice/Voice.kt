@@ -1,8 +1,10 @@
 package com.rose.assistant.voice
 
 import android.content.Context
+import com.rose.assistant.CrashLog
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.VOICE_PIPER
+import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,6 +12,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Единая точка озвучки: живой Piper, если выбран и скачан, иначе системный TTS.
+ * На время речи детектор слова «Роуз» отпускает микрофон, чтобы не слышать
+ * сам себя, и забирает обратно после.
  */
 object Voice {
 
@@ -18,12 +22,14 @@ object Voice {
 
     @Volatile private var generation = 0
     @Volatile private var onDone: (() -> Unit)? = null
+    @Volatile private var lastContext: Context? = null
 
     fun speak(
         context: Context,
         settings: RoseSettings,
         text: String,
         done: (() -> Unit)? = null,
+        onPiperError: ((String) -> Unit)? = null,
     ) {
         if (text.isBlank()) {
             done?.invoke()
@@ -31,21 +37,45 @@ object Voice {
         }
         val current = ++generation
         onDone = done
+        lastContext = context.applicationContext
+        WakeWordService.pauseMic(context)
 
         if (settings.voiceMode == VOICE_PIPER && VoiceFiles.piperInstalled(context)) {
             val appContext = context.applicationContext
             PiperEngine.stop()
             scope.launch {
-                PiperEngine.speak(appContext, text, settings.speechRate) {
-                    if (current == generation) onDone?.invoke()
+                val error = PiperEngine.speak(appContext, text, settings.speechRate) {
+                    if (current == generation) {
+                        WakeWordService.resumeMic(appContext)
+                        onDone?.invoke()
+                    }
+                }
+                if (error != null && current == generation) {
+                    // Живой голос не завёлся: говорим системным и объясняем почему.
+                    CrashLog.write("voice", "piper failed, fallback to system: $error")
+                    onPiperError?.invoke(error)
+                    speakWithSystem(appContext, settings, text, current)
                 }
             }
             return
         }
 
-        val speaker = system ?: Speaker(context.applicationContext).also { system = it }
+        speakWithSystem(context, settings, text, current)
+    }
+
+    private fun speakWithSystem(
+        context: Context,
+        settings: RoseSettings,
+        text: String,
+        current: Int,
+    ) {
+        val appContext = context.applicationContext
+        val speaker = system ?: Speaker(appContext).also { system = it }
         speaker.onDone = {
-            if (current == generation) onDone?.invoke()
+            if (current == generation) {
+                WakeWordService.resumeMic(appContext)
+                onDone?.invoke()
+            }
         }
         speaker.setVoiceName(settings.voiceName)
         speaker.setRate(settings.speechRate)
@@ -57,5 +87,6 @@ object Voice {
         onDone = null
         system?.stop()
         PiperEngine.stop()
+        lastContext?.let { WakeWordService.resumeMic(it) }
     }
 }

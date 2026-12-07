@@ -21,12 +21,14 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.rose.assistant.CrashLog
 import com.rose.assistant.MainActivity
 import com.rose.assistant.R
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -35,19 +37,39 @@ import java.io.File
 /**
  * Слушает слово «Роуз» в фоне и открывает чат, чтобы можно было сразу говорить.
  * Детектор работает на телефоне, аудио никуда не уходит.
+ *
+ * Микрофон отпускается (pauseMic), пока человек говорит в чате или Rose
+ * озвучивает ответ: Android отдаёт звук только одному захватчику, иначе
+ * распознаватель получает тишину. После разговора микрофон возвращается.
  */
 class WakeWordService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    @Volatile private var paused = false
     @Volatile private var running = false
     @Volatile private var lastTriggerAt = 0L
 
+    @Volatile private var record: AudioRecord? = null
+    private var spotter: KeywordSpotter? = null
+    @Volatile private var worker: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundCompat()
-        if (!running) {
-            running = true
-            scope.launch { listen() }
+        when (intent?.action) {
+            ACTION_PAUSE -> pauseLoop()
+            ACTION_RESUME -> resumeLoop()
+            else -> {
+                // Обычный запуск (после загрузки, обновления или открытия приложения)
+                // всегда возвращает микрофон детектору.
+                paused = false
+                startLoop()
+            }
         }
         return START_STICKY
     }
@@ -80,16 +102,112 @@ class WakeWordService : Service() {
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            CrashLog.write("wake", "foreground failed: $e")
             stopSelf()
         }
     }
 
-    private fun listen() {
+    private fun pauseLoop() {
+        paused = true
+        running = false
+        try {
+            record?.stop()
+        } catch (_: Throwable) {
+        }
+        CrashLog.write("wake", "mic paused")
+    }
+
+    private fun resumeLoop() {
+        paused = false
+        val current = worker
+        if (current?.isActive == true) {
+            // Дождаться, пока прошлый цикл отпустит микрофон, и поднять новый.
+            scope.launch {
+                current.join()
+                if (!paused) startLoop()
+            }
+        } else {
+            startLoop()
+        }
+        CrashLog.write("wake", "mic resume")
+    }
+
+    @Synchronized
+    private fun startLoop() {
+        if (worker?.isActive == true) return
         if (!VoiceFiles.kwsInstalled(this)) {
             stopSelf()
             return
         }
+        running = true
+        worker = scope.launch {
+            val spotter = ensureSpotter() ?: return@launch
+            val minBuffer = AudioRecord.getMinBufferSize(
+                16000,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(3200)
+
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                16000,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuffer * 2,
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                CrashLog.write("wake", "mic init failed")
+                running = false
+                stopSelf()
+                return@launch
+            }
+
+            record = rec
+            rec.startRecording()
+            CrashLog.write("wake", "mic on")
+            val stream = spotter.createStream("")
+            val buffer = ShortArray(1600)
+            try {
+                while (running && !paused) {
+                    val count = rec.read(buffer, 0, buffer.size)
+                    if (count <= 0) continue
+                    val samples = FloatArray(count) { buffer[it] / 32768f }
+                    stream.acceptWaveform(samples, 16000)
+                    while (spotter.isReady(stream)) {
+                        spotter.decode(stream)
+                        val result = spotter.getResult(stream)
+                        if (result.keyword.isNotEmpty()) {
+                            spotter.reset(stream)
+                            val now = System.currentTimeMillis()
+                            if (now - lastTriggerAt > 2500) {
+                                lastTriggerAt = now
+                                CrashLog.write("wake", "keyword: ${result.keyword}")
+                                onWake()
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                CrashLog.write("wake", "loop failed: $t")
+            } finally {
+                record = null
+                running = false
+                try {
+                    rec.stop()
+                } catch (_: Throwable) {
+                }
+                rec.release()
+                stream.release()
+                CrashLog.write("wake", "mic off")
+            }
+        }
+    }
+
+    private fun ensureSpotter(): KeywordSpotter? {
+        spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
         keywords.writeText("\u2581RO SE\n", Charsets.UTF_8)
@@ -112,67 +230,15 @@ class WakeWordService : Service() {
             numTrailingBlanks = 1,
         )
 
-        val spotter = try {
-            KeywordSpotter(config = config)
-        } catch (e: Exception) {
-            stopSelf()
-            return
-        }
-
-        val minBuffer = AudioRecord.getMinBufferSize(
-            16000,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(3200)
-
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            16000,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuffer * 2,
-        )
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            spotter.release()
-            stopSelf()
-            return
-        }
-
-        record.startRecording()
-        val stream = spotter.createStream("")
-        val buffer = ShortArray(1600)
-        try {
-            while (running) {
-                val count = record.read(buffer, 0, buffer.size)
-                if (count <= 0) continue
-                val samples = FloatArray(count) { buffer[it] / 32768f }
-                stream.acceptWaveform(samples, 16000)
-                while (spotter.isReady(stream)) {
-                    spotter.decode(stream)
-                    val result = spotter.getResult(stream)
-                    if (result.keyword.isNotEmpty()) {
-                        spotter.reset(stream)
-                        val now = System.currentTimeMillis()
-                        if (now - lastTriggerAt > 2500) {
-                            lastTriggerAt = now
-                            onWake()
-                        }
-                        break
-                    }
-                }
+        return try {
+            KeywordSpotter(config = config).also {
+                spotter = it
+                CrashLog.write("wake", "spotter ready")
             }
-        } catch (e: Exception) {
-            // Тихо: служба не должна падать.
-        } finally {
-            running = false
-            try {
-                record.stop()
-            } catch (_: Exception) {
-            }
-            record.release()
-            stream.release()
-            spotter.release()
+        } catch (t: Throwable) {
+            CrashLog.write("wake", "spotter failed: $t")
+            stopSelf()
+            null
         }
     }
 
@@ -181,7 +247,7 @@ class WakeWordService : Service() {
             val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
             tone.startTone(ToneGenerator.TONE_PROP_ACK, 120)
             tone.release()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(
@@ -193,13 +259,23 @@ class WakeWordService : Service() {
         }
         try {
             startActivity(intent)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Если система не дала открыть окно, человек всё равно увидит уведомление службы.
         }
     }
 
     override fun onDestroy() {
+        alive = false
+        paused = true
         running = false
+        try {
+            record?.stop()
+        } catch (_: Throwable) {
+        }
+        if (worker?.isActive != true) {
+            spotter?.release()
+            spotter = null
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -211,6 +287,10 @@ class WakeWordService : Service() {
 
         private const val CHANNEL = "rose_wake"
         private const val NOTIFICATION_ID = 7311
+        private const val ACTION_PAUSE = "com.rose.assistant.wake.action.PAUSE"
+        private const val ACTION_RESUME = "com.rose.assistant.wake.action.RESUME"
+
+        @Volatile private var alive = false
 
         fun start(context: Context) {
             if (!VoiceFiles.kwsInstalled(context)) return
@@ -219,12 +299,35 @@ class WakeWordService : Service() {
                     context,
                     Intent(context, WakeWordService::class.java),
                 )
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
 
         fun stop(context: Context) {
             context.stopService(Intent(context, WakeWordService::class.java))
+        }
+
+        /** Отпустить микрофон: человек говорит в чате или Rose озвучивает ответ. */
+        fun pauseMic(context: Context) {
+            if (!alive) return
+            try {
+                context.startService(
+                    Intent(context, WakeWordService::class.java).setAction(ACTION_PAUSE),
+                )
+            } catch (_: Throwable) {
+                // Из фона система может не дать доставить команду, это не критично.
+            }
+        }
+
+        /** Вернуть микрофон детектору после разговора. */
+        fun resumeMic(context: Context) {
+            if (!alive) return
+            try {
+                context.startService(
+                    Intent(context, WakeWordService::class.java).setAction(ACTION_RESUME),
+                )
+            } catch (_: Throwable) {
+            }
         }
 
         fun startIfEnabled(context: Context) {

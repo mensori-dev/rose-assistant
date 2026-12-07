@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.rose.assistant.CrashLog
 
 class SpeechHelper(
     private val context: Context,
@@ -20,6 +21,7 @@ class SpeechHelper(
 
     fun start() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            CrashLog.write("speech", "recognizer not available")
             onError("На телефоне нечем распознавать речь. Проверь приложение Google.")
             return
         }
@@ -27,6 +29,7 @@ class SpeechHelper(
             recognizer = createRecognizer()
         }
         listening = true
+        CrashLog.write("speech", "start")
         recognizer?.startListening(recognizerIntent())
     }
 
@@ -79,6 +82,7 @@ class SpeechHelper(
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
+                    CrashLog.write("speech", "result length=${text.length}")
                     if (text.isNotBlank()) {
                         onResult(text)
                     } else {
@@ -89,6 +93,7 @@ class SpeechHelper(
 
                 override fun onError(error: Int) {
                     listening = false
+                    CrashLog.write("speech", "error $error")
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT,

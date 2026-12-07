@@ -76,16 +76,21 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     var wakeError by mutableStateOf<String?>(null)
         private set
 
+    /** Причину сбоя живого голоса пишем в чат один раз за сессию. */
+    private var piperFailureLogged = false
+
     private val speech = SpeechHelper(
         context = app,
         onPartial = { partial = it },
         onResult = { onUserSaid(it) },
         onError = {
+            WakeWordService.resumeMic(app)
             banner = it
             partial = ""
             status = RoseStatus.IDLE
         },
         onFinished = {
+            WakeWordService.resumeMic(app)
             if (status == RoseStatus.LISTENING) {
                 partial = ""
                 status = RoseStatus.IDLE
@@ -184,8 +189,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         settings = clean
         store.save(clean)
         if (clean.voiceMode == VOICE_PIPER && VoiceFiles.piperInstalled(getApplication())) {
-            viewModelScope.launch(Dispatchers.IO) {
-                PiperEngine.ensureLoaded(getApplication())
+            viewModelScope.launch {
+                val error = withContext(Dispatchers.IO) {
+                    PiperEngine.ensureLoaded(getApplication())
+                }
+                if (error != null) voiceError = "Живой голос не завёлся: $error"
             }
         }
     }
@@ -197,8 +205,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         settings = settings.copy(voiceMode = VOICE_PIPER)
         store.save(settings)
-        viewModelScope.launch(Dispatchers.IO) {
-            PiperEngine.ensureLoaded(getApplication())
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                PiperEngine.ensureLoaded(getApplication())
+            }
+            if (error != null) voiceError = "Живой голос не завёлся: $error"
         }
     }
 
@@ -209,7 +220,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun previewVoice(draft: RoseSettings) {
         Voice.stop()
-        Voice.speak(getApplication(), draft, "Привет. Я Rose. Так я звучу.")
+        Voice.speak(
+            getApplication(),
+            draft,
+            "Привет. Я Rose. Так я звучу.",
+            onPiperError = { error -> voiceError = "Живой голос не завёлся: $error" },
+        )
     }
 
     fun setReadIncoming(enabled: Boolean) {
@@ -239,7 +255,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             if (ok) {
                 settings = settings.copy(voiceMode = VOICE_PIPER)
                 store.save(settings)
-                withContext(Dispatchers.IO) { PiperEngine.ensureLoaded(app) }
+                val loadError = withContext(Dispatchers.IO) { PiperEngine.ensureLoaded(app) }
+                if (loadError != null) {
+                    voiceError = "Скачалось, но движок не поднялся: $loadError"
+                }
             } else {
                 voiceError = "Не скачалось. Проверь связь и попробуй ещё раз."
             }
@@ -333,6 +352,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         banner = null
         partial = ""
+        WakeWordService.pauseMic(getApplication())
         status = RoseStatus.LISTENING
         speech.start()
     }
@@ -444,10 +464,31 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun speak(text: String) {
         status = RoseStatus.SPEAKING
-        Voice.speak(getApplication(), settings, text) {
-            partial = ""
-            status = RoseStatus.IDLE
-        }
+        Voice.speak(
+            getApplication(),
+            settings,
+            text,
+            done = {
+                partial = ""
+                status = RoseStatus.IDLE
+            },
+            onPiperError = { error ->
+                banner = "Живой голос не завёлся: $error."
+                if (!piperFailureLogged) {
+                    piperFailureLogged = true
+                    viewModelScope.launch {
+                        val row = withContext(Dispatchers.IO) {
+                            chat.insert(
+                                false,
+                                "Живой голос не завёлся ($error), говорю системным. " +
+                                    "Подробности в настройках, кнопка «Отправить лог».",
+                            )
+                        }
+                        appendMessage(row)
+                    }
+                }
+            },
+        )
     }
 
     /** Добавляет сообщение в ленту без дублей, если его уже подтянул reloadChat. */
