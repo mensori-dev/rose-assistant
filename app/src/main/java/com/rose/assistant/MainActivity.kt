@@ -2,6 +2,7 @@ package com.rose.assistant
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -9,16 +10,24 @@ import android.service.notification.NotificationListenerService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import com.rose.assistant.automation.BatchScheduler
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.RoseApp
 import com.rose.assistant.ui.theme.RoseTheme
+import com.rose.assistant.wake.WakeWordService
 
 class MainActivity : ComponentActivity() {
+
+    private var wakeTick by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         BatchScheduler.ensureScheduled(this)
+        WakeWordService.startIfEnabled(this)
         // После обновления APK слушатель уведомлений иногда не поднимается сам.
         try {
             NotificationListenerService.requestRebind(
@@ -32,10 +41,25 @@ class MainActivity : ComponentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) {
+            wakeTick++
+        }
         setContent {
             RoseTheme {
-                RoseApp()
+                RoseApp(wakeTick = wakeTick)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) {
+            wakeTick++
+        }
+    }
+
+    private companion object {
+        const val EXTRA_WAKE = "wake"
     }
 }

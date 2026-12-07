@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.rose.assistant.wake.WakeWordService
 import java.util.Calendar
 
 object BatchScheduler {
@@ -68,7 +69,10 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            -> BatchScheduler.ensureScheduled(context)
+            -> {
+                BatchScheduler.ensureScheduled(context)
+                WakeWordService.startIfEnabled(context)
+            }
         }
     }
 }

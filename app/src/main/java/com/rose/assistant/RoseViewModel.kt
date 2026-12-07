@@ -1,21 +1,29 @@
 package com.rose.assistant
 
 import android.app.Application
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.automation.BatchService
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
-import com.rose.assistant.voice.Speaker
+import com.rose.assistant.data.VOICE_PIPER
+import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.voice.PiperEngine
 import com.rose.assistant.voice.SpeechHelper
+import com.rose.assistant.voice.Voice
+import com.rose.assistant.voice.VoiceFiles
+import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,7 +40,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
     private val client = ChatClient()
-    private val speaker = Speaker(app)
     private val chat = ChatRepository(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
     private val chatPrefs = app.getSharedPreferences("rose_chat", Application.MODE_PRIVATE)
@@ -55,6 +62,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     var showSettings by mutableStateOf(false)
         private set
 
+    /** 0..1 пока качается живой голос, null когда не качается. */
+    var voiceProgress by mutableStateOf<Float?>(null)
+        private set
+
+    var voiceError by mutableStateOf<String?>(null)
+        private set
+
+    /** 0..1 пока качается модель слова «Роуз». */
+    var wakeProgress by mutableStateOf<Float?>(null)
+        private set
+
+    var wakeError by mutableStateOf<String?>(null)
+        private set
+
     private val speech = SpeechHelper(
         context = app,
         onPartial = { partial = it },
@@ -73,33 +94,31 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
-        speaker.setVoiceName(settings.voiceName)
-        speaker.setRate(settings.speechRate)
-        speaker.onDone = {
-            partial = ""
-            status = RoseStatus.IDLE
-        }
         loadHistory()
     }
 
     private fun loadHistory() {
         viewModelScope.launch {
+            var digestText: String? = null
             val loaded = withContext(Dispatchers.IO) {
                 val existing = chat.load()
-                when {
-                    existing.isEmpty() -> {
-                        chat.insert(
-                            fromUser = false,
-                            text = "Привет. Я Rose. Пиши текстом или говори голосом, я рядом. " +
-                                "Обход по базе и отчёты живут в разделе «Работа».",
-                        )
-                        chat.load()
-                    }
-                    maybePostDigest() -> chat.load()
-                    else -> existing
+                if (existing.isEmpty()) {
+                    chat.insert(
+                        fromUser = false,
+                        text = "Привет. Я Rose. Пиши текстом или говори голосом, я рядом. " +
+                            "Обход по базе и отчёты живут в разделе «Работа».",
+                    )
+                    chat.load()
+                } else {
+                    digestText = maybePostDigest()
+                    if (digestText != null) chat.load() else existing
                 }
             }
             messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
+            val digest = digestText
+            if (digest != null && settings.readDigest) {
+                speak(digest)
+            }
         }
     }
 
@@ -115,13 +134,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * Утренняя сводка: один раз в день, после 9 утра, приходит сообщением в чат.
      * Считает только то, что уже есть в базе продаж.
      */
-    private fun maybePostDigest(): Boolean {
+    private fun maybePostDigest(): String? {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return false
+        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return null
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (hour < 9) return false
-        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return false
-        if (counts.total == 0) return false
+        if (hour < 9) return null
+        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return null
+        if (counts.total == 0) return null
         val text = if (hour < 12) {
             "Доброе утро. Сводка: свободных ${counts.free}, ответили ${counts.replied}, " +
                 "ждут твоего решения ${counts.pendingApprovals}. Партию соберу в 9:30, " +
@@ -132,7 +151,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         chat.insert(fromUser = false, text = text)
         chatPrefs.edit().putString(KEY_DIGEST_DAY, today).apply()
-        return true
+        return text
     }
 
     fun openSettings() {
@@ -158,18 +177,133 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             model = new.model.trim(),
             personality = new.personality.ifBlank { DEFAULT_PERSONALITY },
             speechRate = new.speechRate.coerceIn(0.6f, 1.6f),
+            readIncoming = new.readIncoming,
+            readDigest = new.readDigest,
+            wakeEnabled = new.wakeEnabled,
         )
         settings = clean
         store.save(clean)
-        speaker.setVoiceName(clean.voiceName)
-        speaker.setRate(clean.speechRate)
+        if (clean.voiceMode == VOICE_PIPER && VoiceFiles.piperInstalled(getApplication())) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PiperEngine.ensureLoaded(getApplication())
+            }
+        }
+    }
+
+    fun usePiperVoice() {
+        if (!VoiceFiles.piperInstalled(getApplication())) {
+            downloadPiperVoice()
+            return
+        }
+        settings = settings.copy(voiceMode = VOICE_PIPER)
+        store.save(settings)
+        viewModelScope.launch(Dispatchers.IO) {
+            PiperEngine.ensureLoaded(getApplication())
+        }
+    }
+
+    fun useSystemVoice() {
+        settings = settings.copy(voiceMode = VOICE_SYSTEM)
+        store.save(settings)
+    }
+
+    fun previewVoice(draft: RoseSettings) {
+        Voice.stop()
+        Voice.speak(getApplication(), draft, "Привет. Я Rose. Так я звучу.")
+    }
+
+    fun setReadIncoming(enabled: Boolean) {
+        settings = settings.copy(readIncoming = enabled)
+        store.save(settings)
+    }
+
+    fun setReadDigest(enabled: Boolean) {
+        settings = settings.copy(readDigest = enabled)
+        store.save(settings)
+    }
+
+    fun downloadPiperVoice() {
+        if (voiceProgress != null) return
+        voiceError = null
+        voiceProgress = 0f
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                VoiceFiles.download(
+                    context = app,
+                    urlString = VoiceFiles.PIPER_URL,
+                    targetDir = VoiceFiles.piperDir(app),
+                ) { progress -> voiceProgress = progress }
+            }
+            voiceProgress = null
+            if (ok) {
+                settings = settings.copy(voiceMode = VOICE_PIPER)
+                store.save(settings)
+                withContext(Dispatchers.IO) { PiperEngine.ensureLoaded(app) }
+            } else {
+                voiceError = "Не скачалось. Проверь связь и попробуй ещё раз."
+            }
+        }
+    }
+
+    fun setWakeEnabled(enabled: Boolean) {
+        settings = settings.copy(wakeEnabled = enabled)
+        store.save(settings)
+        val app = getApplication<Application>()
+        if (!enabled) {
+            WakeWordService.stop(app)
+            return
+        }
+        if (VoiceFiles.kwsInstalled(app)) {
+            WakeWordService.start(app)
+        } else {
+            downloadWakeModel(andThenStart = true)
+        }
+    }
+
+    private fun downloadWakeModel(andThenStart: Boolean) {
+        if (wakeProgress != null) return
+        wakeError = null
+        wakeProgress = 0f
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                VoiceFiles.download(
+                    context = app,
+                    urlString = VoiceFiles.KWS_URL,
+                    targetDir = VoiceFiles.kwsDir(app),
+                ) { progress -> wakeProgress = progress }
+            }
+            wakeProgress = null
+            if (ok) {
+                if (andThenStart) WakeWordService.start(app)
+            } else {
+                wakeError = "Модель не скачалась. Проверь связь и попробуй ещё раз."
+            }
+        }
+    }
+
+    fun downloadWakeModel() {
+        downloadWakeModel(andThenStart = settings.wakeEnabled)
+    }
+
+    /** Позвали по слову «Роуз»: сразу слушаем. */
+    fun onWake() {
+        if (status == RoseStatus.LISTENING) return
+        if (!settings.isConfigured) {
+            banner = "Сначала заполни настройки: адрес API, ключ и модель."
+            showSettings = true
+            return
+        }
+        Voice.stop()
+        startListening()
     }
 
     fun onMicTap() {
         when (status) {
             RoseStatus.THINKING -> Unit
             RoseStatus.SPEAKING -> {
-                speaker.stop()
+                Voice.stop()
                 startListening()
             }
             RoseStatus.LISTENING -> speech.stop()
@@ -185,8 +319,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             banner = "Я ещё думаю над предыдущим. Секунду."
             return
         }
-        speaker.stop()
+        Voice.stop()
         partial = ""
+        if (handleCommand(clean)) return
         sendToRose(clean)
     }
 
@@ -204,7 +339,85 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onUserSaid(text: String) {
         partial = ""
+        if (handleCommand(text)) return
         sendToRose(text)
+    }
+
+    /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
+    private fun handleCommand(raw: String): Boolean {
+        val cmd = raw.lowercase(Locale.ROOT).replace('ё', 'е')
+
+        fun answer(text: String) {
+            viewModelScope.launch {
+                val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+                appendMessage(userRow)
+                val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = text) }
+                appendMessage(roseRow)
+                speak(text)
+            }
+        }
+
+        return when {
+            cmd.contains("собери партию") || cmd.contains("соберите партию") -> {
+                try {
+                    ContextCompat.startForegroundService(
+                        getApplication(),
+                        Intent(getApplication(), BatchService::class.java)
+                            .putExtra("channel", "wa"),
+                    )
+                    answer("Собираю партию, вернусь в чат.")
+                } catch (e: Exception) {
+                    answer("Не смогла запустить сборку партии: ${e.message ?: "ошибка"}.")
+                }
+                true
+            }
+
+            cmd.contains("кому пора писать") || cmd.contains("кому писать") -> {
+                val followUps = runCatching { SalesRepository(getApplication()).followUps() }
+                    .getOrDefault(emptyList())
+                val names = followUps.take(5).joinToString(", ") { it.lead.name }
+                answer(if (names.isBlank()) "Вторых заходов пока нет." else "Пора писать: $names.")
+                true
+            }
+
+            cmd.contains("сколько лидов") -> {
+                val counts = runCatching { SalesRepository(getApplication()).counts() }
+                    .getOrNull()
+                if (counts == null) {
+                    answer("Не смогла посчитать базу.")
+                } else {
+                    answer(
+                        "В базе ${counts.total} лидов. Свободных ${counts.free}, " +
+                            "ответили ${counts.replied}, ждут решения ${counts.pendingApprovals}.",
+                    )
+                }
+                true
+            }
+
+            cmd.contains("включи") && cmd.contains("роуз") -> {
+                setWakeEnabled(true)
+                answer("Включаю. Скажи «Роуз», когда понадоблюсь.")
+                true
+            }
+
+            cmd.contains("выключи") && cmd.contains("роуз") -> {
+                setWakeEnabled(false)
+                answer("Выключила. Позовёшь, когда включишь снова.")
+                true
+            }
+
+            cmd.contains("проверь вк") || cmd.contains("прочитай вк") -> {
+                answer("Глаз и рук пока нет, это следующая сборка. А входящие из ВК я и так вижу.")
+                true
+            }
+
+            cmd.contains("автопилот") -> {
+                answer("Автопилота ещё нет, соберу его следующим.")
+                true
+            }
+
+            else -> false
+        }
     }
 
     private fun sendToRose(text: String) {
@@ -221,12 +434,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 val reply = client.complete(settings, conversation(), sessionId = goSessionId)
                 val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = reply) }
                 appendMessage(roseRow)
-                status = RoseStatus.SPEAKING
-                speaker.speak(reply)
+                speak(reply)
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось получить ответ."
                 status = RoseStatus.IDLE
             }
+        }
+    }
+
+    private fun speak(text: String) {
+        status = RoseStatus.SPEAKING
+        Voice.speak(getApplication(), settings, text) {
+            partial = ""
+            status = RoseStatus.IDLE
         }
     }
 
@@ -245,7 +465,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         speech.destroy()
-        speaker.shutdown()
+        Voice.stop()
     }
 
     private companion object {

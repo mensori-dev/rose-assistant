@@ -1,5 +1,8 @@
 package com.rose.assistant.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,20 +59,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rose.assistant.RoseViewModel
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.data.VOICE_PIPER
+import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
-import com.rose.assistant.voice.Speaker
+import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(
-    settings: RoseSettings,
-    onSave: (RoseSettings) -> Unit,
-    onBack: () -> Unit,
-) {
+fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
+    val settings = vm.settings
+    val onSave = vm::saveSettings
     var apiUrl by remember { mutableStateOf(settings.apiUrl) }
     var apiKey by remember { mutableStateOf(settings.apiKey) }
     var model by remember { mutableStateOf(settings.model) }
@@ -77,6 +82,7 @@ fun SettingsScreen(
     var speechRate by remember { mutableStateOf(settings.speechRate) }
     var keyVisible by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
+    var showSystemVoices by remember { mutableStateOf(false) }
 
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -84,10 +90,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val voices = rememberRuVoices()
     val context = LocalContext.current
-    val previewSpeaker = remember { Speaker(context) }
-    DisposableEffect(Unit) {
-        onDispose { previewSpeaker.shutdown() }
-    }
+    val piperReady = VoiceFiles.piperInstalled(context)
+    val kwsReady = VoiceFiles.kwsInstalled(context)
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
     Box(
@@ -232,30 +236,87 @@ fun SettingsScreen(
             SectionTitle("Голос")
 
             VoiceRow(
-                label = "Системный голос",
-                selected = voiceName.isBlank(),
+                label = if (piperReady) "Rose, живой голос (Ирина)" else "Rose, живой голос",
+                selected = settings.voiceMode == VOICE_PIPER,
                 onSelect = {
-                    voiceName = ""
-                    saved = false
+                    if (piperReady) vm.usePiperVoice() else vm.downloadPiperVoice()
                 },
             )
-            voices.forEach { (name, label) ->
+            if (!piperReady) {
+                val progress = vm.voiceProgress
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (progress != null) {
+                            "Скачиваю: ${(progress * 100).toInt()}%"
+                        } else {
+                            "Не скачан, весит около 60 МБ"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (progress == null) {
+                        TextButton(onClick = vm::downloadPiperVoice) { Text("Скачать") }
+                    }
+                }
+                vm.voiceError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            } else if (settings.voiceMode == VOICE_PIPER) {
+                Text(
+                    text = "Работает на телефоне без интернета.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                )
+            }
+
+            VoiceRow(
+                label = "Системный Android",
+                selected = settings.voiceMode == VOICE_SYSTEM,
+                onSelect = vm::useSystemVoice,
+            )
+
+            TextButton(onClick = { showSystemVoices = !showSystemVoices }) {
+                Text(if (showSystemVoices) "Скрыть системные голоса" else "Другие системные голоса")
+            }
+            if (showSystemVoices) {
                 VoiceRow(
-                    label = label,
-                    selected = voiceName == name,
+                    label = "Системный голос по умолчанию",
+                    selected = voiceName.isBlank(),
                     onSelect = {
-                        voiceName = name
+                        voiceName = ""
                         saved = false
                     },
                 )
-            }
-            if (voices.isEmpty()) {
-                Text(
-                    text = "Русские голоса не нашлись. Попробую ещё раз при следующем открытии.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                voices.forEach { (name, label) ->
+                    VoiceRow(
+                        label = label,
+                        selected = voiceName == name,
+                        onSelect = {
+                            voiceName = name
+                            saved = false
+                        },
+                    )
+                }
+                if (voices.isEmpty()) {
+                    Text(
+                        text = "Русские голоса не нашлись. Попробую ещё раз при следующем открытии.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
             }
 
             Row(
@@ -289,13 +350,110 @@ fun SettingsScreen(
 
             TextButton(
                 onClick = {
-                    previewSpeaker.setVoiceName(voiceName)
-                    previewSpeaker.setRate(speechRate)
-                    previewSpeaker.speak("Привет. Я Rose. Так я звучу.")
+                    vm.previewVoice(
+                        settings.copy(
+                            voiceName = voiceName,
+                            speechRate = speechRate,
+                        ),
+                    )
                 },
             ) {
-                Text(if (voiceName.isBlank()) "Послушать системный голос" else "Послушать голос")
+                Text(
+                    if (settings.voiceMode == VOICE_PIPER) {
+                        "Послушать живой голос"
+                    } else {
+                        "Послушать системный голос"
+                    },
+                )
             }
+
+            SectionTitle("Слово «Роуз»")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Слышать меня с любого экрана",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = settings.wakeEnabled,
+                    onCheckedChange = vm::setWakeEnabled,
+                )
+            }
+            if (!kwsReady) {
+                val progress = vm.wakeProgress
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (progress != null) {
+                            "Скачиваю модель: ${(progress * 100).toInt()}%"
+                        } else {
+                            "Модель слова, около 6 МБ"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (progress == null) {
+                        TextButton(onClick = vm::downloadWakeModel) { Text("Скачать") }
+                    }
+                }
+                vm.wakeError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = "Модель готова. Скажи «Роуз», даже если экран выключен.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(
+                text = "Микрофон работает в фоне, это несколько процентов батареи в день. " +
+                    "Чтобы чат открывался поверх других приложений, нужно разрешение.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+            TextButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                },
+            ) {
+                Text("Разрешить поверх окон")
+            }
+
+            SectionTitle("Озвучка")
+
+            SwitchLine(
+                label = "Читать входящие вслух",
+                checked = settings.readIncoming,
+                onChange = vm::setReadIncoming,
+            )
+            SwitchLine(
+                label = "Читать сводку вслух",
+                checked = settings.readDigest,
+                onChange = vm::setReadDigest,
+            )
 
             SectionTitle("Проверка")
 
@@ -361,6 +519,10 @@ fun SettingsScreen(
                             personality = personality,
                             voiceName = voiceName,
                             speechRate = speechRate,
+                            voiceMode = settings.voiceMode,
+                            readIncoming = settings.readIncoming,
+                            readDigest = settings.readDigest,
+                            wakeEnabled = settings.wakeEnabled,
                         ),
                     )
                     saved = true
@@ -383,6 +545,24 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(32.dp))
         }
+    }
+}
+
+@Composable
+private fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

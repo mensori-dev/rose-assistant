@@ -34,10 +34,20 @@ enum class RoseScreen {
 
 @Composable
 fun RoseApp(
+    wakeTick: Int = 0,
     vm: RoseViewModel = viewModel(),
     sales: SalesViewModel = viewModel(),
 ) {
     var screen by rememberSaveable { mutableStateOf(RoseScreen.CHAT) }
+
+    // Позвали словом «Роуз»: открываем чат и сразу слушаем.
+    LaunchedEffect(wakeTick) {
+        if (wakeTick > 0) {
+            screen = RoseScreen.CHAT
+            vm.closeSettings()
+            vm.onWake()
+        }
+    }
 
     // Фоновые записи (партии, входящие) подтягиваем при каждом возврате в приложение.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -119,8 +129,7 @@ fun RoseApp(
             )
 
             RoseScreen.SETTINGS -> SettingsScreen(
-                settings = vm.settings,
-                onSave = vm::saveSettings,
+                vm = vm,
                 onBack = {
                     vm.closeSettings()
                     screen = RoseScreen.CHAT

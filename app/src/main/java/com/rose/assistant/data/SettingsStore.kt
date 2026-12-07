@@ -10,10 +10,17 @@ data class RoseSettings(
     val personality: String = DEFAULT_PERSONALITY,
     val voiceName: String = "",
     val speechRate: Float = 1.0f,
+    val voiceMode: String = VOICE_SYSTEM,
+    val readIncoming: Boolean = false,
+    val readDigest: Boolean = false,
+    val wakeEnabled: Boolean = false,
 ) {
     val isConfigured: Boolean
         get() = apiUrl.isNotBlank() && model.isNotBlank()
 }
+
+const val VOICE_SYSTEM = "system"
+const val VOICE_PIPER = "piper"
 
 const val DEFAULT_PERSONALITY: String =
     "Ты Rose, мой личный ассистент. Говоришь по-русски, живо и по-человечески, " +
@@ -34,6 +41,10 @@ class SettingsStore(context: Context) {
         personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
         voiceName = prefs.getString(KEY_VOICE, "") ?: "",
         speechRate = prefs.getFloat(KEY_RATE, 1.0f),
+        voiceMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM,
+        readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
+        readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
+        wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
     )
 
     fun save(settings: RoseSettings) {
@@ -44,6 +55,10 @@ class SettingsStore(context: Context) {
             .putString(KEY_PERSONALITY, settings.personality)
             .putString(KEY_VOICE, settings.voiceName)
             .putFloat(KEY_RATE, settings.speechRate)
+            .putString(KEY_VOICE_MODE, settings.voiceMode)
+            .putBoolean(KEY_READ_INCOMING, settings.readIncoming)
+            .putBoolean(KEY_READ_DIGEST, settings.readDigest)
+            .putBoolean(KEY_WAKE, settings.wakeEnabled)
             .apply()
     }
 
@@ -54,5 +69,9 @@ class SettingsStore(context: Context) {
         const val KEY_PERSONALITY = "personality"
         const val KEY_VOICE = "voice"
         const val KEY_RATE = "speech_rate"
+        const val KEY_VOICE_MODE = "voice_mode"
+        const val KEY_READ_INCOMING = "read_incoming"
+        const val KEY_READ_DIGEST = "read_digest"
+        const val KEY_WAKE = "wake_enabled"
     }
 }

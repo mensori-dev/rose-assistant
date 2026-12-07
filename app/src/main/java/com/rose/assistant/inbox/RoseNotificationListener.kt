@@ -18,6 +18,7 @@ import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.local.Channels
 import com.rose.assistant.data.local.Lead
 import com.rose.assistant.data.local.LeadStatus
+import com.rose.assistant.voice.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,6 +117,9 @@ class RoseNotificationListener : NotificationListenerService() {
                 "Пишет ${lead.name}: «$quote». Ночь, не отвечаю. Утром разберусь.",
             )
             return
+        }
+        if (settings.readIncoming) {
+            Voice.speak(this, settings, "${lead.name} пишет: ${text.take(200)}")
         }
         if (recentlyAutoReplied(lead.id)) {
             chat.insert(
