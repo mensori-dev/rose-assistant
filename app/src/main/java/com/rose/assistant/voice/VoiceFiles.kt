@@ -89,7 +89,7 @@ object VoiceFiles {
         return try {
             val connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
-                readTimeout = 120_000
+                readTimeout = 300_000
                 instanceFollowRedirects = true
                 requestMethod = "GET"
             }

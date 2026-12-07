@@ -42,6 +42,7 @@ import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1074,6 +1075,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val text = runCatching {
                 RoseAgent(app, settings, client).run(task) { step -> banner = step }
             }.getOrElse { error ->
+                if (error is CancellationException) throw error
                 CrashLog.write("agent", "телефон: $error")
                 "Не получилось: ${error.message ?: error.javaClass.simpleName}."
             }
@@ -1122,6 +1124,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     CodeAgent(app, settings, client, github, goSessionId)
                         .run(task) { step -> banner = step }
                 }.getOrElse { error ->
+                    if (error is CancellationException) throw error
                     CrashLog.write("agent", "код: $error")
                     "Не получилось: ${error.message ?: error.javaClass.simpleName}."
                 }
@@ -1245,6 +1248,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 RoseEyes.NO_ACCESS
             } else {
                 runCatching { block() }.getOrElse { error ->
+                    if (error is CancellationException) throw error
                     CrashLog.write("eyes", "команда не вышла: $error")
                     "Не получилось: ${error.message ?: error.javaClass.simpleName}."
                 }
@@ -1266,6 +1270,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(userRow)
             status = RoseStatus.THINKING
             val text = runCatching { block() }.getOrElse { error ->
+                if (error is CancellationException) throw error
                 CrashLog.write("reply", "команда не вышла: $error")
                 "Не получилось: ${error.message ?: error.javaClass.simpleName}."
             }
@@ -1295,7 +1300,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 ),
                 sessionId = goSessionId,
             )
-        }.getOrElse { "Снимок сделала, но модель не ответила: ${it.message ?: "ошибка"}." }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            "Снимок сделала, но модель не ответила: ${error.message ?: "ошибка"}."
+        }
     }
 
     /** Открывает что угодно: известный мессенджер, своё прозвище или приложение. */
@@ -1449,6 +1457,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 appendMessage(roseRow)
                 speak(clean)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось получить ответ."
                 status = RoseStatus.IDLE
