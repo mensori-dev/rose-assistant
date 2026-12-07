@@ -75,6 +75,7 @@ class IslandService : Service() {
     private var chatList: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var input: EditText? = null
+    private var panelView: LinearLayout? = null
     private var observer: Job? = null
     private var roamJob: Job? = null
     private var hideJob: Job? = null
@@ -181,6 +182,7 @@ class IslandService : Service() {
         chatList = null
         scroll = null
         input = null
+        panelView = null
 
         if (expanded) buildExpanded(container) else buildCollapsed(container)
         updateWindow()
@@ -221,6 +223,7 @@ class IslandService : Service() {
             setOnTouchListener(DragTouch())
         }
         panel.addView(makeMascot())
+        panelView = panel
 
         val text = label("На связи", size = if (settings.islandSize == 0) 11f else 12f).apply {
             maxWidth = panelWidth() - mascotSize() - dp(24)
@@ -269,6 +272,7 @@ class IslandService : Service() {
             setOnClickListener { }
         }
         container.addView(panel)
+        panelView = panel
         panel.alpha = 0f
         panel.translationY = -dp(18).toFloat()
         panel.animate().alpha(1f).translationY(0f).setDuration(180).start()
@@ -527,15 +531,14 @@ class IslandService : Service() {
         state = newState
         val styleChanged = newState.settings.islandStyle != settings.islandStyle ||
             newState.settings.islandSize != settings.islandSize ||
-            newState.settings.islandShowReply != settings.islandShowReply ||
-            newState.settings.islandOpacity != settings.islandOpacity ||
-            newState.settings.islandX != settings.islandX ||
-            newState.settings.islandY != settings.islandY
+            newState.settings.islandShowReply != settings.islandShowReply
         settings = newState.settings
         if (styleChanged) {
             build()
             return
         }
+        panelView?.background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
+        if (!expanded) applyPosition()
 
         val text = statusText(newState)
         statusView?.text = text

@@ -1052,7 +1052,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val before = RoseEyes.read()?.text()
             var changed = false
             for (attempt in 0 until 2) {
-                RoseEyes.scroll(down)
+                val result = RoseEyes.scroll(down)
+                if (result == RoseEyes.NO_ACCESS || result == RoseEyes.BROKEN) return result
                 delay(1200)
                 val now = RoseEyes.read()?.text()
                 if (before == null) {
@@ -1269,7 +1270,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
                 "read" -> {
                     read = readScreenAnswer()
-                    narrateStep("Прочитала экран")
                 }
 
                 "wait" -> delay(1200)

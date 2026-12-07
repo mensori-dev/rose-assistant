@@ -56,6 +56,7 @@ class RoseAgent(
         var stillScreen = 0
         var parseFails = 0
         var executed = 0
+        var scrolled = 0
 
         while (maxSteps <= 0 || step < maxSteps) {
             if (maxSteps <= 0 && step >= MAX_ABSOLUTE_STEPS) {
@@ -146,6 +147,9 @@ class RoseAgent(
                         return "Я не сделала ни одного действия. Проверь, что приложение " +
                             "открылось и доступность включена."
                     }
+                    if (task.lowercase(Locale.ROOT).contains("пролист") && scrolled == 0) {
+                        return "Я не смогла пролистать ни одного видео. Экран не менялся."
+                    }
                     return action.message.ifBlank { "Готово." }
                 }
                 "ask" -> return action.message.ifBlank { "Нужно уточнение." }
@@ -162,6 +166,9 @@ class RoseAgent(
                     }
                     if (action.action != "wait") {
                         executed++
+                        if (action.action == "scroll" && !result.startsWith("Экран не изменился")) {
+                            scrolled++
+                        }
                         onStepDone(progressText(action))
                     }
                     history += ChatMessage(role = "user", content = "Результат: $result")
