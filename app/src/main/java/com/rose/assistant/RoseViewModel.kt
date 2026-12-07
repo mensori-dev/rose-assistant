@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.agent.CodeAgent
+import com.rose.assistant.agent.RoseAgent
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.api.GitHubClient
@@ -567,6 +568,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val openRequest = parseOpenRequest(body)
+        val chain = parseChain(body)
+        val agentTask = agentTask(body)
 
         return when {
             cmd.contains("собери партию") || cmd.contains("соберите партию") -> {
@@ -684,9 +687,43 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
+            // Вопросы про возможности не отдаём модели: она отвечает «не умею».
+            cmd.contains("что ты умеешь") || cmd.contains("какие функции") ||
+                cmd.contains("что можешь") || cmd.contains("твой стек") ||
+                cmd.contains("зачем ты нужна") || cmd.contains("умеешь открывать") ||
+                cmd.contains("можешь открывать") || cmd.contains("ты умеешь") ||
+                cmd.contains("цензур") -> {
+                answer(capabilitiesAnswer())
+                true
+            }
+
             cmd.contains("покажи приложения") || cmd.contains("какие приложения") ||
                 cmd.contains("список приложений") || cmd.contains("что установлено") -> {
                 replyAction(raw) { listApps() }
+                true
+            }
+
+            agentTask != null -> {
+                when {
+                    agentTask.isBlank() ->
+                        answer("Скажи задачу: «сделай на телефоне открой тикток и пролистай 10».")
+
+                    else -> {
+                        val steps = parseChain(agentTask)
+                        if (steps != null) runChain(raw, steps) else runPhoneAgent(raw, agentTask)
+                    }
+                }
+                true
+            }
+
+            chain != null -> {
+                runChain(raw, chain)
+                true
+            }
+
+            // «Открой X и сделай что-то сложное»: отдаём агенту, а не теряем вторую половину.
+            openRequest != null && splitChain(body).size > 1 -> {
+                runPhoneAgent(raw, body)
                 true
             }
 
@@ -732,8 +769,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            cmd.contains("автопилот") -> {
-                answer("Автопилота ещё нет, соберу его следующим.")
+            body == "автопилот" || body == "включи автопилот" ||
+                body == "автопилот включись" -> {
+                answer("Автопилот это команда «сделай на телефоне …». Скажи задачу, и я пойду по шагам.")
                 true
             }
 
@@ -812,6 +850,180 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         eyesAction(raw, requireEyes = read) { openAndMaybeRead(query, read) }
     }
 
+    /** Короткий честный ответ про возможности: модель сюда не допускается. */
+    private fun capabilitiesAnswer(): String =
+        "Умею открывать любое приложение на телефоне, читать экран, нажимать по тексту, " +
+            "печатать, листать, отправлять с подтверждением, смотреть уведомления и делать " +
+            "снимок экрана. Ещё собираю партии и лиды и правлю код в GitHub. Скажи задачу, " +
+            "например: «открой тикток и пролистай 10»."
+
+    private fun stripMarkdown(text: String): String {
+        var clean = text
+            .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
+            .replace(Regex("__([^_]+)__"), "$1")
+            .replace(Regex("`([^`]*)`"), "$1")
+            .replace(Regex("(?m)^#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
+            .replace("*", "")
+            .replace("_", " ")
+        clean = clean.replace(Regex("\\n{3,}"), "\n\n").trim()
+        return clean
+    }
+
+    /** Чистим разметку и не даём модели сказать «я не умею» вместо правды. */
+    private fun cleanReply(text: String): String {
+        val clean = stripMarkdown(text)
+        val lower = clean.lowercase(Locale.ROOT)
+        return if (DENIALS.any { lower.contains(it) }) capabilitiesAnswer() else clean
+    }
+
+    private data class ChainStep(
+        val kind: String,
+        val value: String = "",
+        val count: Int = 1,
+        val down: Boolean = true,
+    )
+
+    /** «Открой тикток, пролистай 10, нажми лайк» → список шагов. */
+    private fun splitChain(body: String): List<String> {
+        val marked = body
+            .replace(" потом ", " | ")
+            .replace(" затем ", " | ")
+            .replace(Regex("\\s*,\\s*"), " | ")
+        return marked.split(" | ")
+            .flatMap { it.split(Regex("\\s+и\\s+")) }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    private fun parseChain(body: String): List<ChainStep>? {
+        val parts = splitChain(body)
+        if (parts.size < 2) return null
+        val first = parseOpenRequest(parts.first()) ?: return null
+        val steps = ArrayList<ChainStep>()
+        steps += ChainStep("open", first.target)
+        if (first.read) steps += ChainStep("read")
+        for (segment in parts.drop(1)) {
+            steps += parseChainStep(segment) ?: return null
+        }
+        return steps
+    }
+
+    private fun parseChainStep(segment: String): ChainStep? {
+        val s = segment.trim()
+        return when {
+            s.contains("листай") || s.contains("прокрути") ||
+                s.contains("скролл") || s.contains("пролистай") ->
+                ChainStep("scroll", count = parseCount(s), down = !s.contains("вверх"))
+
+            s.startsWith("нажми ") ->
+                ChainStep("tap", s.removePrefix("нажми ").trim().removePrefix("на ").trim())
+
+            s.startsWith("напиши ") || s.startsWith("введи ") ||
+                s.startsWith("напечатай ") ->
+                ChainStep("type", s.substringAfter(' ').trim())
+
+            s == "назад" || s.contains("вернись назад") -> ChainStep("back")
+
+            s.contains("прочитай") || s.contains("посмотри") ||
+                s.contains("что нового") || s.contains("уведы") ||
+                s.contains("уведомлен") -> ChainStep("read")
+
+            s.contains("отправь") -> ChainStep("send")
+            s.contains("подожди") -> ChainStep("wait")
+            else -> null
+        }
+    }
+
+    private fun runChain(raw: String, steps: List<ChainStep>) {
+        val needsEyes = steps.any { it.kind != "open" && it.kind != "wait" }
+        eyesAction(raw, requireEyes = needsEyes) { executeChain(steps) }
+    }
+
+    private suspend fun executeChain(steps: List<ChainStep>): String {
+        val done = ArrayList<String>()
+        var read: String? = null
+        for (step in steps) {
+            when (step.kind) {
+                "open" -> {
+                    val result = openAndMaybeRead(step.value, false)
+                    if (result.startsWith("Не нашла") || result.startsWith("Не смогла")) {
+                        return result
+                    }
+                    done += result
+                    delay(1200)
+                }
+
+                "scroll" -> {
+                    done += scrollMany(step.down, step.count)
+                    delay(400)
+                }
+
+                "tap" -> {
+                    val result = RoseEyes.tap(step.value)
+                    done += result
+                    if (result.contains("не нашла") || result.contains("не нажимается")) {
+                        return result
+                    }
+                    delay(700)
+                }
+
+                "type" -> {
+                    done += RoseEyes.type(step.value)
+                    delay(500)
+                }
+
+                "back" -> {
+                    done += RoseEyes.back()
+                    delay(700)
+                }
+
+                "read" -> read = readScreenAnswer()
+                "wait" -> delay(1200)
+                "send" -> return "Дошла до отправки. Скажи «отправь», и я спрошу подтверждение."
+            }
+        }
+        return read ?: "Готово: " + done.joinToString(" ")
+    }
+
+    /** Явные команды для агента: «сделай на телефоне …», «автопилот …». */
+    private fun agentTask(body: String): String? {
+        val triggers = listOf(
+            "сделай на телефоне", "выполни на телефоне", "задача на телефоне",
+            "сделай в телефоне", "агент:", "автопилот:", "автопилот ",
+        )
+        for (trigger in triggers) {
+            if (body.startsWith(trigger)) {
+                return body.removePrefix(trigger).trim().trimStart(':').trim()
+            }
+        }
+        return null
+    }
+
+    /** Агент по телефону: читает экран, делает шаг, повторяет. */
+    private fun runPhoneAgent(raw: String, task: String) {
+        val app = getApplication<Application>()
+        replyJob?.cancel()
+        replyJob = viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            status = RoseStatus.THINKING
+            val text = runCatching {
+                RoseAgent(app, settings, client).run(task) { step -> banner = step }
+            }.getOrElse { error ->
+                CrashLog.write("agent", "телефон: $error")
+                "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+            }
+            banner = null
+            val clean = cleanReply(text)
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(fromUser = false, text = clean)
+            }
+            appendMessage(roseRow)
+            speak(clean)
+        }
+    }
+
     /** «Стоп» работает всегда, даже когда Rose думает или уже лезет в экран. */
     private fun isStop(text: String): Boolean {
         val clean = text.trim().lowercase(Locale.ROOT).trim('!', '.', ',', ' ')
@@ -853,11 +1065,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
             banner = null
             status = RoseStatus.THINKING
+            val shown = stripMarkdown(text)
             val roseRow = withContext(Dispatchers.IO) {
-                chat.insert(fromUser = false, text = text)
+                chat.insert(fromUser = false, text = shown)
             }
             appendMessage(roseRow)
-            speak(text)
+            speak(shown)
         }
     }
 
@@ -973,11 +1186,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     "Не получилось: ${error.message ?: error.javaClass.simpleName}."
                 }
             }
+            val shown = stripMarkdown(text)
             val roseRow = withContext(Dispatchers.IO) {
-                chat.insert(fromUser = false, text = text)
+                chat.insert(fromUser = false, text = shown)
             }
             appendMessage(roseRow)
-            speak(text)
+            speak(shown)
         }
     }
 
@@ -1166,9 +1380,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 val reply = withContext(Dispatchers.IO) {
                     client.complete(settings, conversation(), sessionId = goSessionId)
                 }
-                val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = reply) }
+                val clean = cleanReply(reply)
+                val roseRow = withContext(Dispatchers.IO) {
+                    chat.insert(fromUser = false, text = clean)
+                }
                 appendMessage(roseRow)
-                speak(reply)
+                speak(clean)
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось получить ответ."
                 status = RoseStatus.IDLE
@@ -1299,6 +1516,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val ALIAS_FORGET = Regex(
             "^\\s*(?:роуз[,\\s!.]*)?забудь\\s+(.+?)\\s*$",
             RegexOption.IGNORE_CASE,
+        )
+
+        /** Фразы, которыми модель отказывается от собственных рук. */
+        val DENIALS = listOf(
+            "не умею лазить", "не умею открывать", "не залезаю", "только этот чат",
+            "не имею доступа к приложениям", "не могу открывать прилож",
+            "у меня нет доступа к экрану", "не могу лазить по прилож",
+            "я не вижу экран", "не вижу экрана", "не имею доступа к экрану",
         )
     }
 }

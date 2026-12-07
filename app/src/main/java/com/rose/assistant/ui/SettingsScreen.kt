@@ -602,7 +602,8 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             Text(
                 text = "Своё название приложения: скажи «запомни: тикток это MargyT», " +
                     "потом просто «открой тикток». Список того, что Rose видит: " +
-                    "«покажи приложения».",
+                    "«покажи приложения». Агент: «сделай на телефоне …», дальше она " +
+                    "сама читает экран и делает шаги.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),

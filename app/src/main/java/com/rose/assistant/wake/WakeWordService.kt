@@ -224,7 +224,15 @@ class WakeWordService : Service() {
         spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
-        keywords.writeText("\u2581RO SE\n", Charsets.UTF_8)
+        // Варианты «Роуз», «Роузи», «Роз», «Рос»: не надо выговаривать идеально.
+        keywords.writeText(
+            "\u2581RO SE\n" +
+                "\u2581ROW SE\n" +
+                "\u2581RO Z\n" +
+                "\u2581ROW Z\n" +
+                "\u2581RO S\n",
+            Charsets.UTF_8,
+        )
 
         val config = KeywordSpotterConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
@@ -240,7 +248,7 @@ class WakeWordService : Service() {
             ),
             keywordsFile = keywords.absolutePath,
             keywordsScore = 1.0f,
-            keywordsThreshold = 0.15f,
+            keywordsThreshold = 0.10f,
             numTrailingBlanks = 1,
         )
 

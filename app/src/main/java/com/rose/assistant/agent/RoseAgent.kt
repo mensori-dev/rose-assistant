@@ -1,0 +1,223 @@
+package com.rose.assistant.agent
+
+import android.content.Context
+import com.rose.assistant.api.ChatClient
+import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.automation.InstalledApps
+import com.rose.assistant.automation.RoseApp
+import com.rose.assistant.automation.RoseEyes
+import com.rose.assistant.data.RoseSettings
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * Агент по телефону: смотрит на экран, выбирает одно действие, делает его и
+ * смотрит снова. Так Rose выполняет задачи из нескольких шагов без человека.
+ *
+ * Модель не получает прав сама: она только просит действие JSON-объектом,
+ * а приложение решает, можно ли его выполнять. Опасные кнопки (отправить,
+ * оплатить, удалить) агент не нажимает и возвращает вопрос на подтверждение.
+ */
+class RoseAgent(
+    private val context: Context,
+    private val settings: RoseSettings,
+    private val client: ChatClient,
+) {
+
+    data class Action(
+        val action: String,
+        val text: String = "",
+        val app: String = "",
+        val direction: String = "down",
+        val count: Int = 1,
+        val message: String = "",
+    )
+
+    suspend fun run(task: String, onProgress: (String) -> Unit): String {
+        if (!settings.isConfigured) return "Сначала заполни настройки API."
+        if (!RoseEyes.isEnabled(context)) return RoseEyes.NO_ACCESS
+
+        val agentSettings = settings.copy(personality = PROMPT)
+        val history = mutableListOf<ChatMessage>()
+        history += ChatMessage(role = "user", content = "Задача: $task")
+
+        repeat(MAX_STEPS) { step ->
+            val screen = RoseEyes.read()
+            val lines = screen?.lines.orEmpty()
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+                .distinct()
+                .take(80)
+            if (lines.isEmpty()) {
+                onProgress("Жду, пока экран прогрузится…")
+                delay(1400)
+                return@repeat
+            }
+            onProgress("Смотрю экран, шаг ${step + 1} из $MAX_STEPS…")
+            val snapshot = lines.joinToString("\n").take(3000)
+            history += ChatMessage(
+                role = "user",
+                content = "Экран (${screen?.packageName.orEmpty()}):\n$snapshot\n\n" +
+                    "Верни ровно один JSON.",
+            )
+            val reply = client.complete(
+                settings = agentSettings,
+                history = history,
+                capabilities = null,
+            )
+            history += ChatMessage(role = "assistant", content = reply)
+
+            val action = parse(reply)
+            if (action == null) {
+                history += ChatMessage(
+                    role = "user",
+                    content = "Это не JSON. Верни ровно один JSON-объект, без текста вокруг.",
+                )
+                return@repeat
+            }
+
+            when (action.action) {
+                "done" -> return action.message.ifBlank { "Готово." }
+                "ask" -> return action.message.ifBlank { "Нужно уточнение." }
+                else -> {
+                    onProgress(progressText(action))
+                    val result = runCatching { execute(action) }.getOrElse { error ->
+                        "Ошибка: ${error.message ?: error.javaClass.simpleName}"
+                    }
+                    if (result.startsWith(DANGER_PREFIX)) {
+                        return result.removePrefix(DANGER_PREFIX)
+                    }
+                    history += ChatMessage(role = "user", content = "Результат: $result")
+                    delay(700)
+                }
+            }
+        }
+        return "Остановилась после $MAX_STEPS шагов. Проверь экран: что успела, то сделала."
+    }
+
+    private suspend fun execute(action: Action): String = when (action.action) {
+        "tap" -> {
+            val text = action.text.trim()
+            when {
+                text.isBlank() -> "Не указан текст для нажатия."
+                isDangerous(text) -> "$DANGER_PREFIX На экране «$text». Нажми сам или скажи " +
+                    "«нажми $text», и я спрошу подтверждение."
+                else -> RoseEyes.tap(text)
+            }
+        }
+
+        "type" -> {
+            if (action.text.isBlank()) "Не указан текст." else RoseEyes.type(action.text)
+        }
+
+        "scroll" -> {
+            val down = action.direction.lowercase(Locale.ROOT) != "up"
+            val count = action.count.coerceIn(1, 5)
+            repeat(count) {
+                RoseEyes.scroll(down)
+                if (count > 1) delay(500)
+            }
+            if (down) "Листнула вниз ($count)." else "Листнула вверх ($count)."
+        }
+
+        "back" -> RoseEyes.back()
+
+        "open" -> {
+            val query = action.text.ifBlank { action.app }.trim()
+            if (query.isBlank()) return "Не указано приложение."
+            val known = RoseApp.byAlias(query)
+            if (known != null) {
+                return if (RoseEyes.open(context, known)) {
+                    "Открыла ${known.title}."
+                } else {
+                    "${known.title} не открылся."
+                }
+            }
+            val found = InstalledApps.find(context, query)
+                ?: return "Приложение «$query» не нашла."
+            if (RoseEyes.openPackage(context, found.packageName)) {
+                "Открыла ${found.label}."
+            } else {
+                "${found.label} не открылся."
+            }
+        }
+
+        "wait" -> {
+            delay(1600)
+            "Подождала."
+        }
+
+        else -> "Неизвестное действие «${action.action}». Доступны: tap, type, scroll, " +
+            "back, open, wait, done, ask."
+    }
+
+    private fun parse(raw: String): Action? {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        val json = runCatching { JSONObject(raw.substring(start, end + 1)) }.getOrNull()
+            ?: return null
+        val action = json.optString("action").trim().lowercase(Locale.ROOT)
+        if (action.isBlank()) return null
+        return Action(
+            action = action,
+            text = json.optString("text"),
+            app = json.optString("app"),
+            direction = json.optString("direction", "down"),
+            count = json.optInt("count", 1),
+            message = json.optString("answer")
+                .ifBlank { json.optString("question") }
+                .ifBlank { json.optString("message") },
+        )
+    }
+
+    private fun progressText(action: Action): String = when (action.action) {
+        "tap" -> "Нажимаю «${action.text}»…"
+        "type" -> "Печатаю…"
+        "scroll" -> "Листаю…"
+        "back" -> "Назад…"
+        "open" -> "Открываю ${action.text.ifBlank { action.app }}…"
+        "wait" -> "Жду…"
+        else -> "Делаю ${action.action}…"
+    }
+
+    private fun isDangerous(text: String): Boolean {
+        val value = text.lowercase(Locale.ROOT)
+        return DANGEROUS.any { value.contains(it) }
+    }
+
+    private companion object {
+        const val MAX_STEPS = 10
+        const val DANGER_PREFIX = "СТОП: "
+
+        val DANGEROUS = listOf(
+            "отправить", "отправь", "send", "оплатить", "оплата", "купить",
+            "удалить", "delete", "позвонить", "call", "pay", "buy", "перевести",
+        )
+
+        val PROMPT = """
+            Ты Rose, исполнитель действий на Android-телефоне. У тебя есть служба
+            доступности: можно нажимать, печатать, листать, открывать приложения.
+            Человек не видит твоих мыслей, поэтому не пиши пояснений. На каждый шаг
+            верни РОВНО один JSON-объект без markdown и без текста вокруг.
+
+            Действия:
+            {"action":"tap","text":"текст на экране"} — нажать элемент, в тексте которого есть эта строка
+            {"action":"type","text":"..."} — напечатать в поле ввода
+            {"action":"scroll","direction":"down","count":1} — листнуть
+            {"action":"back"} — вернуться назад
+            {"action":"open","app":"название приложения"} — открыть приложение
+            {"action":"wait"} — подождать загрузки
+            {"action":"done","answer":"что сделано"} — задача выполнена
+            {"action":"ask","question":"что уточнить"} — без человека не справиться
+
+            Правила:
+            - Один шаг за раз, не придумывай несколько действий.
+            - Не нажимай «Отправить», «Оплатить», «Купить», «Удалить», «Позвонить»:
+              верни ask и попроси подтверждения.
+            - Если нужного текста нет, верни wait или scroll, не выдумывай кнопки.
+            - Опирайся только на текст экрана.
+        """.trimIndent()
+    }
+}
