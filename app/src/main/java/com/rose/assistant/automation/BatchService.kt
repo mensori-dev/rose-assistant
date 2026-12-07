@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.local.PlannedMessage
@@ -23,7 +24,7 @@ class BatchService : Service() {
         val channel = intent?.getStringExtra("channel") ?: "wa"
         RoseNotifications.ensureChannel(this)
         val progress = RoseNotifications
-            .builder(this, "Роуз готовит партию", "Собираю персональные сообщения…")
+            .builder(this, "Rose готовит партию", "Собираю персональные сообщения…")
             .setOngoing(true)
             .build()
         try {
@@ -54,7 +55,7 @@ class BatchService : Service() {
             RoseNotifications.post(
                 this,
                 RoseNotifications.ID_BATCH_EMPTY,
-                "Роуз ждёт ключ",
+                "Rose ждёт ключ",
                 "Открой настройки и вставь ключ OpenCode Go.",
             )
             return
@@ -78,11 +79,16 @@ class BatchService : Service() {
             planned += lead.id to planner.compose(settings, lead, session)
         }
         repo.createBatch(repo.todayKey(), planned.map { PlannedMessage(it.first, it.second) })
+        ChatRepository(this).insert(
+            fromUser = false,
+            text = "Собрала партию на сегодня: ${planned.size} сообщений. " +
+                "Проверь тексты в «Работа» → «Партии» и отправляй.",
+        )
         RoseNotifications.post(
             this,
             RoseNotifications.ID_BATCH_READY,
             "Партия готова: ${planned.size}",
-            "Открой Роуз, раздел «Партии», проверь тексты и отправляй.",
+            "Открой Rose, «Работа» → «Партии», проверь тексты и отправляй.",
         )
     }
 

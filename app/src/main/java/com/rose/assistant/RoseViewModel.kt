@@ -8,23 +8,33 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.DEFAULT_PERSONALITY
 import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.voice.Speaker
 import com.rose.assistant.voice.SpeechHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 enum class RoseStatus { IDLE, LISTENING, THINKING, SPEAKING }
 
-data class UiMessage(val fromUser: Boolean, val text: String)
+data class UiMessage(val id: Long, val fromUser: Boolean, val text: String)
 
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
     private val client = ChatClient()
     private val speaker = Speaker(app)
+    private val chat = ChatRepository(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
+    private val chatPrefs = app.getSharedPreferences("rose_chat", Application.MODE_PRIVATE)
 
     var settings by mutableStateOf(store.load())
         private set
@@ -63,10 +73,49 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         speaker.setVoiceName(settings.voiceName)
+        speaker.setRate(settings.speechRate)
         speaker.onDone = {
             partial = ""
             status = RoseStatus.IDLE
         }
+        loadHistory()
+    }
+
+    private fun loadHistory() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val existing = chat.load()
+                if (existing.isEmpty()) {
+                    chat.insert(
+                        fromUser = false,
+                        text = "Привет. Я Rose. Пиши текстом или говори голосом, я рядом. " +
+                            "Обход по базе и отчёты живут в разделе «Работа».",
+                    )
+                } else {
+                    maybePostDigest()
+                }
+                chat.load()
+            }
+            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
+        }
+    }
+
+    /**
+     * Утренняя сводка: один раз в день, после 9 утра, приходит сообщением в чат.
+     * Считает только то, что уже есть в базе продаж.
+     */
+    private fun maybePostDigest() {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour < 9 || hour >= 12) return
+        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return
+        if (counts.total == 0) return
+        val text = "Доброе утро. Сводка: свободных ${counts.free}, ответили ${counts.replied}, " +
+            "ждут твоего решения ${counts.pendingApprovals}. Партию соберу в 9:30, " +
+            "всё по обходу в разделе «Работа»."
+        chat.insert(fromUser = false, text = text)
+        chatPrefs.edit().putString(KEY_DIGEST_DAY, today).apply()
     }
 
     fun openSettings() {
@@ -91,10 +140,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             apiKey = new.apiKey.trim(),
             model = new.model.trim(),
             personality = new.personality.ifBlank { DEFAULT_PERSONALITY },
+            speechRate = new.speechRate.coerceIn(0.6f, 1.6f),
         )
         settings = clean
         store.save(clean)
         speaker.setVoiceName(clean.voiceName)
+        speaker.setRate(clean.speechRate)
     }
 
     fun onMicTap() {
@@ -107,6 +158,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             RoseStatus.LISTENING -> speech.stop()
             RoseStatus.IDLE -> startListening()
         }
+    }
+
+    /** Отправка текстом из поля ввода. */
+    fun onSendText(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        if (status == RoseStatus.THINKING) {
+            banner = "Я ещё думаю над предыдущим. Секунду."
+            return
+        }
+        speaker.stop()
+        partial = ""
+        sendToRose(clean)
     }
 
     private fun startListening() {
@@ -123,12 +187,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onUserSaid(text: String) {
         partial = ""
-        messages = messages + UiMessage(fromUser = true, text = text)
+        sendToRose(text)
+    }
+
+    private fun sendToRose(text: String) {
+        if (!settings.isConfigured) {
+            banner = "Сначала заполни настройки: адрес API, ключ и модель."
+            showSettings = true
+            return
+        }
         status = RoseStatus.THINKING
         viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = text) }
+            messages = messages + UiMessage(userRow.id, fromUser = true, text = text)
             try {
                 val reply = client.complete(settings, conversation(), sessionId = goSessionId)
-                messages = messages + UiMessage(fromUser = false, text = reply)
+                val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = reply) }
+                messages = messages + UiMessage(roseRow.id, fromUser = false, text = reply)
                 status = RoseStatus.SPEAKING
                 speaker.speak(reply)
             } catch (e: Exception) {
@@ -139,7 +214,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun conversation(): List<ChatMessage> =
-        messages.map { message ->
+        messages.takeLast(24).map { message ->
             ChatMessage(
                 role = if (message.fromUser) "user" else "assistant",
                 content = message.text,
@@ -149,5 +224,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         speech.destroy()
         speaker.shutdown()
+    }
+
+    private companion object {
+        const val KEY_DIGEST_DAY = "digest_day"
     }
 }

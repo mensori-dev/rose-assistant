@@ -33,7 +33,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +59,9 @@ import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
+import com.rose.assistant.voice.Speaker
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -70,6 +74,7 @@ fun SettingsScreen(
     var model by remember { mutableStateOf(settings.model) }
     var personality by remember { mutableStateOf(settings.personality) }
     var voiceName by remember { mutableStateOf(settings.voiceName) }
+    var speechRate by remember { mutableStateOf(settings.speechRate) }
     var keyVisible by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
 
@@ -78,6 +83,11 @@ fun SettingsScreen(
 
     val scope = rememberCoroutineScope()
     val voices = rememberRuVoices()
+    val context = LocalContext.current
+    val previewSpeaker = remember { Speaker(context) }
+    DisposableEffect(Unit) {
+        onDispose { previewSpeaker.shutdown() }
+    }
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("http")
 
     Box(
@@ -213,7 +223,7 @@ fun SettingsScreen(
                     personality = it
                     saved = false
                 },
-                label = { Text("Кто такая Роуз") },
+                label = { Text("Кто такая Rose") },
                 minLines = 4,
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
@@ -248,6 +258,45 @@ fun SettingsScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Скорость",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = speechRate,
+                    onValueChange = {
+                        speechRate = it
+                        saved = false
+                    },
+                    valueRange = 0.7f..1.4f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+                Text(
+                    text = String.format(Locale.US, "%.1f×", speechRate),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            TextButton(
+                onClick = {
+                    previewSpeaker.setVoiceName(voiceName)
+                    previewSpeaker.setRate(speechRate)
+                    previewSpeaker.speak("Привет. Я Rose. Так я звучу.")
+                },
+            ) {
+                Text(if (voiceName.isBlank()) "Послушать системный голос" else "Послушать голос")
+            }
+
             SectionTitle("Проверка")
 
             Button(
@@ -277,7 +326,7 @@ fun SettingsScreen(
                                 ),
                                 sessionId = "ses_rose_settings_test",
                             )
-                            testResult = "Связь есть. Роуз ответила: $reply"
+                            testResult = "Связь есть. Rose ответила: $reply"
                         } catch (e: Exception) {
                             testResult = e.message ?: "Не получилось проверить связь."
                         } finally {
@@ -311,6 +360,7 @@ fun SettingsScreen(
                             model = model,
                             personality = personality,
                             voiceName = voiceName,
+                            speechRate = speechRate,
                         ),
                     )
                     saved = true

@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,20 +42,29 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun ReportsScreen(vm: SalesViewModel) {
+fun ReportsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
-        Text(
-            text = "Отчёты",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            letterSpacing = 4.sp,
-            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-        )
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Назад",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "Отчёты",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                letterSpacing = 4.sp,
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            )
+        }
 
         if (vm.banner != null) {
             Surface(

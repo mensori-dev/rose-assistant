@@ -9,6 +9,7 @@ import android.service.notification.StatusBarNotification
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.RoseNotifications
+import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
@@ -75,16 +76,42 @@ class RoseNotificationListener : NotificationListenerService() {
 
         if (lead.status == LeadStatus.REFUSED || lead.status == LeadStatus.DEAD) return
         repo.markInbound(lead.id, text, channel)
+        val chat = ChatRepository(this)
+        val quote = text.replace(Regex("\\s+"), " ").trim().take(160)
 
         val settings = SettingsStore(this).load()
-        if (settings.apiKey.isBlank()) return
-        if (isQuietHours() || recentlyAutoReplied(lead.id)) return
+        if (settings.apiKey.isBlank()) {
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Ключ API не настроен, ответить не могу.",
+            )
+            return
+        }
+        if (isQuietHours()) {
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Ночь, не отвечаю. Утром разберусь.",
+            )
+            return
+        }
+        if (recentlyAutoReplied(lead.id)) {
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Это второе сообщение подряд, отвечу чуть позже.",
+            )
+            return
+        }
 
         val draft = runCatching { composeReply(settings, repo, lead, text) }.getOrNull() ?: return
         if (draft.isBlank()) return
 
         if (isUnsafe(draft)) {
             repo.addApproval(lead.id, draft, "Цена, срок или обещание: нужно твоё слово")
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Цену и сроки сама не отвечаю, " +
+                    "черновик ждёт тебя в «Работа» → «Отчёты».",
+            )
             if (!isQuietHours()) {
                 RoseNotifications.post(
                     this,
@@ -100,9 +127,18 @@ class RoseNotificationListener : NotificationListenerService() {
         if (sent) {
             repo.markOutbound(lead.id, draft, channel)
             markAutoReplied(lead.id)
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Ответила: «${draft.take(200)}».",
+            )
             RoseNotifications.post(this, idFor(lead.id), "Ответила: ${lead.name}", draft)
         } else {
             repo.addApproval(lead.id, draft, "Готовый ответ: не смогла отправить сама")
+            chat.insert(
+                false,
+                "Пишет ${lead.name}: «$quote». Ответ готов, но сама отправить не смогла, " +
+                    "ждёт тебя в «Работа» → «Отчёты».",
+            )
             if (!isQuietHours()) {
                 RoseNotifications.post(
                     this,
@@ -134,7 +170,7 @@ class RoseNotificationListener : NotificationListenerService() {
                 content = message.text,
             )
         }
-        val system = "Ты Роуз, ассистент разработчика сайтов. Отвечаешь клиентам коротко, " +
+        val system = "Ты Rose, ассистент разработчика сайтов. Отвечаешь клиентам коротко, " +
             "по-русски, живо, без канцелярита. Без цены, сроков, скидок и обещаний. " +
             "Не выдумывай факты. Одно-два предложения."
         val prompt = "Клиент ответил: \"$incoming\". Напиши короткий ответ по делу, " +

@@ -4,7 +4,20 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 1) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 2) {
+
+    private fun createChatTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                from_user INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -83,9 +96,11 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 1) {
             )
             """.trimIndent(),
         )
+
+        createChatTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Личная база, миграции пока не нужны: версия 1.
+        if (oldVersion < 2) createChatTable(db)
     }
 }

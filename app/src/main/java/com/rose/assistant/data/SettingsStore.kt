@@ -9,13 +9,14 @@ data class RoseSettings(
     val model: String = "deepseek-v4.1-flash",
     val personality: String = DEFAULT_PERSONALITY,
     val voiceName: String = "",
+    val speechRate: Float = 1.0f,
 ) {
     val isConfigured: Boolean
         get() = apiUrl.isNotBlank() && model.isNotBlank()
 }
 
 const val DEFAULT_PERSONALITY: String =
-    "Ты Роуз, мой личный ассистент. Говоришь по-русски, живо и по-человечески, " +
+    "Ты Rose, мой личный ассистент. Говоришь по-русски, живо и по-человечески, " +
         "с лёгким характером: можешь пошутить, но без клоунады. Отвечай коротко, " +
         "в одно-три предложения, если не просят подробностей. Не говори, что ты ИИ " +
         "или языковая модель, не читай лекций, не используй канцелярит. Если не " +
@@ -32,6 +33,7 @@ class SettingsStore(context: Context) {
         model = prefs.getString(KEY_MODEL, "") ?: "",
         personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
         voiceName = prefs.getString(KEY_VOICE, "") ?: "",
+        speechRate = prefs.getFloat(KEY_RATE, 1.0f),
     )
 
     fun save(settings: RoseSettings) {
@@ -41,6 +43,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_MODEL, settings.model)
             .putString(KEY_PERSONALITY, settings.personality)
             .putString(KEY_VOICE, settings.voiceName)
+            .putFloat(KEY_RATE, settings.speechRate)
             .apply()
     }
 
@@ -50,5 +53,6 @@ class SettingsStore(context: Context) {
         const val KEY_MODEL = "model"
         const val KEY_PERSONALITY = "personality"
         const val KEY_VOICE = "voice"
+        const val KEY_RATE = "speech_rate"
     }
 }

@@ -13,6 +13,7 @@ class Speaker(context: Context) {
     private var ready = false
     private var pending: String? = null
     private var currentVoiceName: String = ""
+    private var currentRate: Float = 1.0f
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit
@@ -39,6 +40,7 @@ class Speaker(context: Context) {
                 engine.language = Locale.forLanguageTag("ru-RU")
                 engine.setOnUtteranceProgressListener(progress)
                 applyVoice(engine)
+                engine.setSpeechRate(currentRate)
                 pending?.let { text ->
                     pending = null
                     speak(text)
@@ -54,6 +56,13 @@ class Speaker(context: Context) {
         if (name == currentVoiceName) return
         currentVoiceName = name
         tts?.let(::applyVoice)
+    }
+
+    fun setRate(rate: Float) {
+        val safe = rate.coerceIn(0.6f, 1.6f)
+        if (safe == currentRate) return
+        currentRate = safe
+        tts?.setSpeechRate(safe)
     }
 
     fun speak(text: String) {

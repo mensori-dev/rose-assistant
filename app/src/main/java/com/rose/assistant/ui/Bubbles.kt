@@ -28,23 +28,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.UiMessage
+import com.rose.assistant.ui.theme.RoseBlood
+import com.rose.assistant.ui.theme.RoseBloodDeep
 
 @Composable
-fun MessageBubble(message: UiMessage) {
+fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
     val fromUser = message.fromUser
     val shape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomEnd = if (fromUser) 6.dp else 20.dp,
-        bottomStart = if (fromUser) 20.dp else 6.dp,
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomEnd = if (fromUser) 8.dp else 22.dp,
+        bottomStart = if (fromUser) 22.dp else 8.dp,
     )
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
     ) {
         val gradient = if (fromUser) {
-            Brush.linearGradient(listOf(Color(0xFFE86A8A), Color(0xFFB9537A)))
+            Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
         } else {
             null
         }
@@ -59,38 +61,48 @@ fun MessageBubble(message: UiMessage) {
 
         Box(
             modifier = Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = 330.dp)
                 .clip(shape)
                 .then(backgroundModifier)
-                .padding(horizontal = 16.dp, vertical = 11.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             Text(
                 text = message.text,
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (fromUser) Color(0xFFFFF2F6) else MaterialTheme.colorScheme.onSurface,
+                color = if (fromUser) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurface,
             )
         }
     }
 }
 
 @Composable
-fun TypingBubble() {
+fun TypingBubble(modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start,
     ) {
         Row(
             modifier = Modifier
                 .clip(
                     RoundedCornerShape(
-                        topStart = 20.dp,
-                        topEnd = 20.dp,
-                        bottomEnd = 20.dp,
-                        bottomStart = 6.dp,
+                        topStart = 22.dp,
+                        topEnd = 22.dp,
+                        bottomEnd = 22.dp,
+                        bottomStart = 8.dp,
                     ),
                 )
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                    RoundedCornerShape(
+                        topStart = 22.dp,
+                        topEnd = 22.dp,
+                        bottomEnd = 22.dp,
+                        bottomStart = 8.dp,
+                    ),
+                )
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val transition = rememberInfiniteTransition(label = "typing")
@@ -113,7 +125,7 @@ fun TypingBubble() {
                         .padding(horizontal = 3.dp)
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE86A8A).copy(alpha = alpha)),
+                        .background(RoseBlood.copy(alpha = alpha)),
                 )
             }
         }

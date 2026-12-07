@@ -1,6 +1,7 @@
 package com.rose.assistant.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,7 +71,7 @@ private val leadFilters = listOf(
 )
 
 @Composable
-fun LeadsScreen(vm: SalesViewModel) {
+fun LeadsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -83,6 +84,7 @@ fun LeadsScreen(vm: SalesViewModel) {
     }
 
     val selected = vm.selectedLead
+    BackHandler(enabled = selected != null) { vm.closeLead() }
     if (selected != null) {
         LeadDetailScreen(vm, selected, vm.selectedMessages)
         return
@@ -102,6 +104,13 @@ fun LeadsScreen(vm: SalesViewModel) {
                 .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Назад",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
                 text = "Лиды",
                 style = MaterialTheme.typography.titleMedium,

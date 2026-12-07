@@ -23,7 +23,7 @@ object RoseNotifications {
         if (existing == null) {
             val channel = NotificationChannel(
                 CHANNEL_AUTO,
-                "Автопилот Роуз",
+                "Автопилот Rose",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = "Партии, ответы и сводки"

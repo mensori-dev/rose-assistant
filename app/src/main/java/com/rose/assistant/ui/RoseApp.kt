@@ -1,43 +1,33 @@
 package com.rose.assistant.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
-import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
-enum class RoseTab(val label: String) {
-    DIALOG("Диалог"),
-    LEADS("Лиды"),
-    BATCH("Партии"),
-    REPORTS("Отчёты"),
+enum class RoseScreen {
+    CHAT,
+    WORK,
+    LEADS,
+    BATCH,
+    REPORTS,
+    SETTINGS,
 }
 
 @Composable
@@ -45,94 +35,89 @@ fun RoseApp(
     vm: RoseViewModel = viewModel(),
     sales: SalesViewModel = viewModel(),
 ) {
-    if (vm.showSettings) {
-        SettingsScreen(
-            settings = vm.settings,
-            onSave = vm::saveSettings,
-            onBack = vm::closeSettings,
-        )
-        return
-    }
+    var screen by rememberSaveable { mutableStateOf(RoseScreen.CHAT) }
 
-    var tab by rememberSaveable { mutableStateOf(RoseTab.DIALOG) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(RoseBackgroundBrush),
-    ) {
-        Box(Modifier.weight(1f)) {
-            when (tab) {
-                RoseTab.DIALOG -> MainScreen(
-                    status = vm.status,
-                    messages = vm.messages,
-                    partial = vm.partial,
-                    banner = vm.banner,
-                    onMicTap = vm::onMicTap,
-                    onOpenSettings = vm::openSettings,
-                    onDismissBanner = vm::dismissBanner,
-                    onPermissionDenied = vm::permissionDenied,
-                )
-
-                RoseTab.LEADS -> LeadsScreen(sales)
-                RoseTab.BATCH -> BatchScreen(sales)
-                RoseTab.REPORTS -> ReportsScreen(sales)
-            }
+    // Настройки могут открыться сами, например когда не заполнен ключ.
+    LaunchedEffect(vm.showSettings) {
+        if (vm.showSettings && screen != RoseScreen.SETTINGS) {
+            screen = RoseScreen.SETTINGS
         }
-        RoseBottomBar(current = tab, onSelect = { tab = it })
     }
-}
 
-@Composable
-private fun RoseBottomBar(current: RoseTab, onSelect: (RoseTab) -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding(),
-    ) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoseTab.entries.forEach { tab ->
-                val selected = tab == current
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelect(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        imageVector = tabIcon(tab),
-                        contentDescription = tab.label,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        },
-                    )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        },
-                    )
+    BackHandler(enabled = screen != RoseScreen.CHAT) {
+        when (screen) {
+            RoseScreen.SETTINGS -> {
+                vm.closeSettings()
+                screen = RoseScreen.CHAT
+            }
+            RoseScreen.LEADS, RoseScreen.BATCH, RoseScreen.REPORTS -> screen = RoseScreen.WORK
+            RoseScreen.WORK -> screen = RoseScreen.CHAT
+            RoseScreen.CHAT -> Unit
+        }
+    }
+
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            val forward = targetState.ordinal > initialState.ordinal
+            val enter = fadeIn(tween(280, easing = FastOutSlowInEasing)) +
+                slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { full ->
+                    if (forward) full / 5 else -full / 5
                 }
-            }
+            val exit = fadeOut(tween(180)) +
+                slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { full ->
+                    if (forward) -full / 5 else full / 5
+                }
+            enter togetherWith exit
+        },
+        label = "roseScreen",
+        modifier = Modifier.fillMaxSize(),
+    ) { current ->
+        when (current) {
+            RoseScreen.CHAT -> MainScreen(
+                status = vm.status,
+                messages = vm.messages,
+                partial = vm.partial,
+                banner = vm.banner,
+                onMicTap = vm::onMicTap,
+                onSendText = vm::onSendText,
+                onOpenSettings = vm::openSettings,
+                onOpenWork = { screen = RoseScreen.WORK },
+                onDismissBanner = vm::dismissBanner,
+                onPermissionDenied = vm::permissionDenied,
+            )
+
+            RoseScreen.WORK -> WorkScreen(
+                counts = sales.counts,
+                onOpenLeads = { screen = RoseScreen.LEADS },
+                onOpenBatch = { screen = RoseScreen.BATCH },
+                onOpenReports = { screen = RoseScreen.REPORTS },
+                onBack = { screen = RoseScreen.CHAT },
+            )
+
+            RoseScreen.LEADS -> LeadsScreen(
+                vm = sales,
+                onBack = { screen = RoseScreen.WORK },
+            )
+
+            RoseScreen.BATCH -> BatchScreen(
+                vm = sales,
+                onBack = { screen = RoseScreen.WORK },
+            )
+
+            RoseScreen.REPORTS -> ReportsScreen(
+                vm = sales,
+                onBack = { screen = RoseScreen.WORK },
+            )
+
+            RoseScreen.SETTINGS -> SettingsScreen(
+                settings = vm.settings,
+                onSave = vm::saveSettings,
+                onBack = {
+                    vm.closeSettings()
+                    screen = RoseScreen.CHAT
+                },
+            )
         }
     }
-}
-
-private fun tabIcon(tab: RoseTab): ImageVector = when (tab) {
-    RoseTab.DIALOG -> Icons.Filled.Mic
-    RoseTab.LEADS -> Icons.Filled.Person
-    RoseTab.BATCH -> Icons.AutoMirrored.Filled.Send
-    RoseTab.REPORTS -> Icons.Filled.Assessment
 }
