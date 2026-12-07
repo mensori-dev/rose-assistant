@@ -30,9 +30,14 @@ data class RoseSettings(
     val islandAutoHide: Int = 0,
     val islandShowReply: Boolean = false,
     val islandAnimate: Boolean = true,
-    val islandRoam: Boolean = true,
+    val islandRoam: Boolean = false,
     /** Лимит шагов агента, -1 значит без лимита. */
     val agentMaxSteps: Int = 30,
+    /** Модель для зрения. Пусто — значит основная. */
+    val visionModel: String = "",
+    /** Озвучивать каждый шаг и комментировать экран. */
+    val narrateSteps: Boolean = true,
+    val liveVision: Boolean = true,
     /** Своё распознавание речи на телефоне: без Google и его писков. */
     val offlineAsr: Boolean = true,
     /** GitHub для вайбкодинга с телефона: токен, репозиторий, ветка. */
@@ -91,6 +96,9 @@ class SettingsStore(context: Context) {
         context.getSharedPreferences("rose", Context.MODE_PRIVATE)
 
     fun load(): RoseSettings {
+        // 0.9: островок по умолчанию компактный и статичный, даже если старые
+        // настройки сохранили большой размер или прогулки.
+        migrateIslandOnce()
         // MMS убрали из сборки: если он был выбран, тихо переводим на системный.
         val storedMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM
         val voiceMode = if (storedMode == LEGACY_VOICE_MMS) {
@@ -120,8 +128,11 @@ class SettingsStore(context: Context) {
             islandAutoHide = prefs.getInt(KEY_ISLAND_AUTOHIDE, 0),
             islandShowReply = prefs.getBoolean(KEY_ISLAND_REPLY, false),
             islandAnimate = prefs.getBoolean(KEY_ISLAND_ANIMATE, true),
-            islandRoam = prefs.getBoolean(KEY_ISLAND_ROAM, true),
+            islandRoam = prefs.getBoolean(KEY_ISLAND_ROAM, false),
             agentMaxSteps = prefs.getInt(KEY_AGENT_STEPS, 30),
+            visionModel = prefs.getString(KEY_VISION_MODEL, "") ?: "",
+            narrateSteps = prefs.getBoolean(KEY_NARRATE, true),
+            liveVision = prefs.getBoolean(KEY_LIVE_VISION, true),
             offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
             githubToken = prefs.getString(KEY_GH_TOKEN, "") ?: "",
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
@@ -164,6 +175,16 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_APP_ALIASES, raw).apply()
     }
 
+    private fun migrateIslandOnce() {
+        if (prefs.getBoolean(KEY_ISLAND_MIGRATED, false)) return
+        prefs.edit()
+            .putInt(KEY_ISLAND_SIZE, 0)
+            .putBoolean(KEY_ISLAND_REPLY, false)
+            .putBoolean(KEY_ISLAND_ROAM, false)
+            .putBoolean(KEY_ISLAND_MIGRATED, true)
+            .apply()
+    }
+
     fun save(settings: RoseSettings) {
         prefs.edit()
             .putString(KEY_API_URL, settings.apiUrl)
@@ -188,6 +209,9 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_ISLAND_ANIMATE, settings.islandAnimate)
             .putBoolean(KEY_ISLAND_ROAM, settings.islandRoam)
             .putInt(KEY_AGENT_STEPS, settings.agentMaxSteps)
+            .putString(KEY_VISION_MODEL, settings.visionModel)
+            .putBoolean(KEY_NARRATE, settings.narrateSteps)
+            .putBoolean(KEY_LIVE_VISION, settings.liveVision)
             .putBoolean(KEY_OFFLINE_ASR, settings.offlineAsr)
             .putString(KEY_GH_TOKEN, settings.githubToken)
             .putString(KEY_GH_REPO, settings.githubRepo)
@@ -217,7 +241,11 @@ class SettingsStore(context: Context) {
         const val KEY_ISLAND_REPLY = "island_reply"
         const val KEY_ISLAND_ANIMATE = "island_animate"
         const val KEY_ISLAND_ROAM = "island_roam"
+        const val KEY_ISLAND_MIGRATED = "island_migrated_090"
         const val KEY_AGENT_STEPS = "agent_max_steps"
+        const val KEY_VISION_MODEL = "vision_model"
+        const val KEY_NARRATE = "narrate_steps"
+        const val KEY_LIVE_VISION = "live_vision"
         const val KEY_OFFLINE_ASR = "offline_asr"
         const val KEY_GH_TOKEN = "github_token"
         const val KEY_GH_REPO = "github_repo"

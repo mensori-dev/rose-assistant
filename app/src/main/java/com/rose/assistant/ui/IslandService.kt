@@ -172,6 +172,9 @@ class IslandService : Service() {
         container.removeAllViews()
         container.setBackgroundColor(0x00000000)
         container.setOnClickListener(null)
+        container.setOnKeyListener(null)
+        container.isFocusableInTouchMode = false
+        container.clearFocus()
         avatar = null
         mascotView = null
         statusView = null
@@ -215,7 +218,6 @@ class IslandService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
             setPadding(dp(6), dp(4), dp(9), dp(4))
-            alpha = settings.islandOpacity.coerceIn(0.5f, 1f)
             setOnTouchListener(DragTouch())
         }
         panel.addView(makeMascot())
@@ -227,14 +229,12 @@ class IslandService : Service() {
             setPadding(dp(7), 0, 0, 0)
         }
         statusView = text
-        if (settings.islandShowReply) panel.addView(text)
-        else {
-            text.visibility = View.GONE
-            panel.addView(text)
-        }
+        panel.addView(text)
 
         container.setOnClickListener(null)
         container.addView(panel)
+        panel.alpha = 0f
+        panel.animate().alpha(1f).setDuration(160).start()
         container.post { applyPosition() }
     }
 
@@ -243,13 +243,24 @@ class IslandService : Service() {
         lastMessageId = -1L
         container.setBackgroundColor(0x55000000)
         container.setOnClickListener { closeChat() }
+        container.isFocusableInTouchMode = true
+        container.requestFocus()
+        container.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
+                closeChat()
+                true
+            } else {
+                false
+            }
+        }
 
+        val width = panelWidth().coerceAtMost(screenWidth() - dp(24))
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = FrameLayout.LayoutParams(
-                panelWidth(),
+                width,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -258,6 +269,9 @@ class IslandService : Service() {
             setOnClickListener { }
         }
         container.addView(panel)
+        panel.alpha = 0f
+        panel.translationY = -dp(18).toFloat()
+        panel.animate().alpha(1f).translationY(0f).setDuration(180).start()
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -349,10 +363,16 @@ class IslandService : Service() {
         hideJob?.cancel()
         roamJob?.cancel()
         build()
+        root?.post { input?.requestFocus() }
     }
 
     private fun closeChat() {
         if (!expanded) return
+        input?.clearFocus()
+        runCatching {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.hideSoftInputFromWindow(root?.windowToken, 0)
+        }
         expanded = false
         build()
         scheduleAutoHide()
@@ -361,6 +381,11 @@ class IslandService : Service() {
     private fun send(text: String) {
         val clean = text.trim()
         if (clean.isBlank()) return
+        if (rose.status == RoseStatus.THINKING) return
+        if (!rose.settings.isConfigured) {
+            rose.onSendText(clean)
+            return
+        }
         input?.setText("")
         closeChat()
         rose.onSendText(clean)
@@ -418,6 +443,11 @@ class IslandService : Service() {
                     }
                     return true
                 }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    if (moved) savePosition()
+                    return true
+                }
             }
             return false
         }
@@ -459,8 +489,7 @@ class IslandService : Service() {
             lp.height = WindowManager.LayoutParams.MATCH_PARENT
             lp.x = 0
             lp.y = 0
-            lp.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            lp.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         } else {
             lp.width = WindowManager.LayoutParams.WRAP_CONTENT
@@ -483,10 +512,14 @@ class IslandService : Service() {
                     partial = rose.partial,
                     banner = rose.banner,
                     level = rose.level,
+                    narration = rose.narration,
                     messages = rose.messages,
                     settings = rose.settings,
                 )
-            }.distinctUntilChanged().collect { applyState(it) }
+            }.distinctUntilChanged().collect { state ->
+                runCatching { applyState(state) }
+                    .onFailure { com.rose.assistant.CrashLog.write("island", "state failed: $it") }
+            }
         }
     }
 
@@ -510,7 +543,8 @@ class IslandService : Service() {
         val level = if (newState.status == RoseStatus.SPEAKING) newState.level else 0f
         avatar?.setState(emotion, level, settings.islandAnimate)
         mascotView?.setState(emotion, level, settings.islandAnimate)
-        updateNotification(text)
+        val notifText = if (newState.status == RoseStatus.LISTENING) "Слушаю…" else text
+        updateNotification(notifText)
 
         if (expanded) {
             val lastId = newState.messages.lastOrNull()?.id ?: -1L
@@ -537,10 +571,12 @@ class IslandService : Service() {
                 if (state.partial.isBlank()) "Слушаю…" else state.partial
             RoseStatus.THINKING -> "Думаю…"
             RoseStatus.SPEAKING ->
-                if (settings.islandShowReply) {
-                    state.lastReply.orEmpty().ifBlank { "Говорю…" }
-                } else {
-                    "Говорю…"
+                state.narration.ifBlank {
+                    if (settings.islandShowReply) {
+                        state.lastReply.orEmpty().ifBlank { "Говорю…" }
+                    } else {
+                        "Говорю…"
+                    }
                 }
             RoseStatus.IDLE ->
                 if (settings.islandShowReply) {
@@ -605,10 +641,14 @@ class IslandService : Service() {
     }
 
     private fun scheduleAutoHide() {
-        if (settings.islandAutoHide <= 0) return
+        if (settings.islandAutoHide <= 0) {
+            hideJob?.cancel()
+            return
+        }
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(settings.islandAutoHide * 1000L)
+            if (input?.hasFocus() == true || input?.text?.isNotBlank() == true) return@launch
             if (expanded) closeChat()
         }
     }
@@ -739,6 +779,7 @@ class IslandService : Service() {
         val partial: String,
         val banner: String?,
         val level: Float,
+        val narration: String,
         val messages: List<UiMessage>,
         val settings: RoseSettings,
     ) {

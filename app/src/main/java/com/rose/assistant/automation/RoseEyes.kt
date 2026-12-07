@@ -249,63 +249,72 @@ object RoseEyes {
     }
 
     /** Снимок экрана для зрения модели. null, если система не дала (защищённое окно). */
-    suspend fun screenshot(context: Context): File? = withContext(Dispatchers.Main) {
-        val service = connected ?: return@withContext null
-        suspendCancellableCoroutine { cont ->
-            val executor = Executors.newSingleThreadExecutor()
-            var resumed = false
-            fun finish(file: File?) {
-                if (!resumed) {
-                    resumed = true
-                    cont.resume(file)
+    suspend fun screenshot(context: Context, maxSize: Int = 1280): File? =
+        withContext(Dispatchers.Main) {
+            val service = connected ?: return@withContext null
+            suspendCancellableCoroutine { cont ->
+                val executor = Executors.newSingleThreadExecutor()
+                var resumed = false
+                fun finish(file: File?) {
+                    if (!resumed) {
+                        resumed = true
+                        cont.resume(file)
+                    }
+                    executor.shutdown()
                 }
-                executor.shutdown()
-            }
-            runCatching {
-                service.takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    executor,
-                    object : AccessibilityService.TakeScreenshotCallback {
-                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val buffer = result.hardwareBuffer
-                            val bitmap = try {
-                                Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                                    ?.copy(Bitmap.Config.ARGB_8888, false)
-                            } finally {
-                                buffer.close()
+                runCatching {
+                    service.takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        executor,
+                        object : AccessibilityService.TakeScreenshotCallback {
+                            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                                val buffer = result.hardwareBuffer
+                                val bitmap = try {
+                                    Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                        ?.copy(Bitmap.Config.ARGB_8888, false)
+                                } finally {
+                                    buffer.close()
+                                }
+                                finish(bitmap?.let { saveShot(context, it, maxSize) })
                             }
-                            finish(bitmap?.let { saveShot(context, it) })
-                        }
 
-                        override fun onFailure(errorCode: Int) {
-                            finish(null)
-                        }
-                    },
-                )
-            }.onFailure { finish(null) }
+                            override fun onFailure(errorCode: Int) {
+                                finish(null)
+                            }
+                        },
+                    )
+                }.onFailure { finish(null) }
+            }
         }
-    }
 
-    private fun saveShot(context: Context, source: Bitmap): File? = runCatching {
+    private fun saveShot(context: Context, source: Bitmap, maxSize: Int): File? = runCatching {
         val dir = File(context.cacheDir, "eyes").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val longest = maxOf(source.width, source.height)
-        val scale = if (longest > 1280) 1280f / longest else 1f
+        // Срезаем верхнюю полосу: там статусбар и сам островок Rose.
+        val top = (source.height * 0.10f).toInt().coerceIn(0, source.height - 1)
+        val cropped = if (top > 0) {
+            Bitmap.createBitmap(source, 0, top, source.width, source.height - top)
+        } else {
+            source
+        }
+        val longest = maxOf(cropped.width, cropped.height)
+        val scale = if (longest > maxSize) maxSize.toFloat() / longest else 1f
         val scaled = if (scale < 1f) {
             Bitmap.createScaledBitmap(
-                source,
-                (source.width * scale).toInt().coerceAtLeast(1),
-                (source.height * scale).toInt().coerceAtLeast(1),
+                cropped,
+                (cropped.width * scale).toInt().coerceAtLeast(1),
+                (cropped.height * scale).toInt().coerceAtLeast(1),
                 true,
             )
         } else {
-            source
+            cropped
         }
         val file = File(dir, "shot.jpg")
         FileOutputStream(file).use { out ->
             scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
         }
-        if (scaled !== source) scaled.recycle()
+        if (scaled !== cropped) scaled.recycle()
+        if (cropped !== source) cropped.recycle()
         source.recycle()
         file
     }.getOrNull()

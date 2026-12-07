@@ -27,6 +27,7 @@ import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
+import com.rose.assistant.data.MemoryStore
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
@@ -34,6 +35,7 @@ import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.IslandService
+import com.rose.assistant.vision.ScreenNarrator
 import com.rose.assistant.voice.OfflineSpeech
 import com.rose.assistant.voice.PiperEngine
 import com.rose.assistant.voice.PiperVoice
@@ -46,7 +48,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -66,6 +71,7 @@ data class UiMessage(
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
+    private val memory = MemoryStore(app)
     private val client = ChatClient()
     private val github = GitHubClient()
     private val chat = ChatRepository(app)
@@ -73,6 +79,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val chatPrefs = app.getSharedPreferences("rose_chat", Application.MODE_PRIVATE)
 
     var settings by mutableStateOf(store.load())
+        private set
+
+    /** Растёт при изменении памяти, чтобы настройки перерисовались. */
+    var memoryRevision by mutableStateOf(0)
         private set
 
     var status by mutableStateOf(RoseStatus.IDLE)
@@ -107,6 +117,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var wakeError by mutableStateOf<String?>(null)
+        private set
+
+    /** Текст, который Rose говорит прямо сейчас (шаг, комментарий). */
+    var narration by mutableStateOf("")
         private set
 
     /** Текст в поле ввода: диктовка падает сюда, отправка по кнопке. */
@@ -429,6 +443,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         store.save(settings)
     }
 
+    fun memoryFacts(): List<String> = memory.facts()
+
+    fun addMemoryFact(text: String) {
+        memory.addFact(text)
+        memoryRevision++
+    }
+
+    fun removeMemoryFact(text: String) {
+        memory.removeFact(text)
+        memoryRevision++
+    }
+
+    fun clearMemory() {
+        memory.clearFacts()
+        memoryRevision++
+    }
+
     /** Островок с лицом: включение сразу поднимает или гасит службу. */
     fun setIslandPosition(x: Float, y: Float) {
         settings = settings.copy(
@@ -551,6 +582,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Микрофон островка: распознанное сразу отправляется командой. */
     fun onIslandMic() {
+        if (status == RoseStatus.THINKING) {
+            directDictation = false
+            return
+        }
         directDictation = true
         onMicTap()
     }
@@ -674,6 +709,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         fun answer(text: String) = answerTo(raw, text)
 
+        // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
+        if (body == "забудь всё" || body == "очисти память" || body == "забудь все") {
+            memory.clearFacts()
+            answer("Память очистила.")
+            return true
+        }
+        if (cmd.contains("что ты помнишь") || cmd.contains("что помнишь") ||
+            cmd.contains("твоя память")
+        ) {
+            val facts = memory.facts()
+            val summary = memory.summary()
+            answer(
+                when {
+                    facts.isEmpty() && summary.isBlank() -> "Пока ничего не запоминала."
+                    facts.isNotEmpty() -> "Помню: " + facts.take(12).joinToString("; ") + "."
+                    else -> summary
+                },
+            )
+            return true
+        }
+
         // «Запомни: тикток это MargyT» — свой синоним приложения.
         ALIAS_ADD.find(raw.trim())?.let { match ->
             val alias = match.groupValues[1].trim()
@@ -684,6 +740,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
         }
+
+        // «Запомни: я люблю кофе без сахара» — факт в память.
+        if (body.startsWith("запомни ") || body.startsWith("запомни:")) {
+            val fact = body.substringAfter("запомни").trim().trimStart(':', ',').trim()
+            if (fact.isNotBlank()) {
+                memory.addFact(fact)
+                answer("Запомнила: $fact.")
+                return true
+            }
+        }
+
         ALIAS_FORGET.find(raw.trim())?.let { match ->
             val alias = match.groupValues[1].trim()
             if (alias.isNotBlank()) {
@@ -895,11 +962,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            body.contains("листай") || body.contains("прокрути") ||
-                body.contains("скролл") || body.contains("пролистай") -> {
+            body.contains("лист") || body.contains("прокрут") ||
+                body.contains("скролл") || body.contains("пролист") ||
+                body.contains("свайп") || body.contains("скип") -> {
                 val down = !body.contains("вверх")
                 val count = parseCount(body)
-                eyesAction(raw) { scrollMany(down, count) }
+                eyesAction(raw) { scrollNarrated(down, count) }
                 true
             }
 
@@ -970,6 +1038,70 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             if (index < total - 1) delay(650)
         }
         return if (total == 1) last else "Пролистала $total раз. $last"
+    }
+
+    /**
+     * Свайпы с проверкой и озвучкой: после каждого смотрим, изменился ли экран,
+     * и просим зрение сказать одну фразу. Если экран не меняется, честно
+     * говорим, что пролистать не вышло.
+     */
+    private suspend fun scrollNarrated(down: Boolean, count: Int): String {
+        val total = count.coerceIn(1, 50)
+        var last = ""
+        for (index in 1..total) {
+            val before = RoseEyes.read()?.text()
+            var changed = false
+            for (attempt in 0 until 2) {
+                RoseEyes.scroll(down)
+                delay(1200)
+                val now = RoseEyes.read()?.text()
+                if (before == null) {
+                    changed = true
+                    break
+                }
+                if (now != null && now != before) {
+                    changed = true
+                    break
+                }
+            }
+            if (!changed) {
+                speakAndWait("Не смогла пролистать ${index}-е видео.")
+                return "Не смогла пролистать дальше."
+            }
+            last = "Пролистнула $index."
+            narrateStep("Пролистнула $index-е видео")
+        }
+        return last.ifBlank { "Пролистала $total." }
+    }
+
+    /** Озвучить шаг и, если включено зрение, коротко прокомментировать экран. */
+    private suspend fun narrateStep(action: String) {
+        if (!settings.narrateSteps) return
+        val line = if (settings.liveVision) {
+            ScreenNarrator(getApplication(), settings, client).look(action)
+        } else {
+            action
+        }
+        narration = line
+        speakAndWait(line)
+        narration = ""
+    }
+
+    /** Сказать и дождаться, пока договорит: иначе следующая фраза оборвёт. */
+    private suspend fun speakAndWait(text: String) {
+        if (text.isBlank()) return
+        status = RoseStatus.SPEAKING
+        withTimeoutOrNull(20_000) {
+            suspendCancellableCoroutine { cont ->
+                Voice.speak(
+                    getApplication(),
+                    settings,
+                    text,
+                    done = { if (cont.isActive) cont.resume(Unit) },
+                )
+            }
+        }
+        if (status == RoseStatus.SPEAKING) status = RoseStatus.THINKING
     }
 
     private fun parseCount(text: String): Int {
@@ -1063,8 +1195,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun parseChainStep(segment: String): ChainStep? {
         val s = segment.trim()
         return when {
-            s.contains("листай") || s.contains("прокрути") ||
-                s.contains("скролл") || s.contains("пролистай") ->
+            s.contains("лист") || s.contains("пролист") ||
+                s.contains("прокрут") || s.contains("скролл") ||
+                s.contains("свайп") || s.contains("скип") ->
                 ChainStep("scroll", count = parseCount(s), down = !s.contains("вверх"))
 
             s.startsWith("нажми ") ->
@@ -1102,12 +1235,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         return result
                     }
                     done += result
-                    delay(1200)
+                    delay(1800)
+                    narrateStep(result)
                 }
 
                 "scroll" -> {
-                    done += scrollMany(step.down, step.count)
-                    delay(400)
+                    done += scrollNarrated(step.down, step.count)
                 }
 
                 "tap" -> {
@@ -1117,24 +1250,33 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         return result
                     }
                     delay(700)
+                    narrateStep(result)
                 }
 
                 "type" -> {
-                    done += RoseEyes.type(step.value)
+                    val result = RoseEyes.type(step.value)
+                    done += result
                     delay(500)
+                    narrateStep(result)
                 }
 
                 "back" -> {
-                    done += RoseEyes.back()
+                    val result = RoseEyes.back()
+                    done += result
                     delay(700)
+                    narrateStep(result)
                 }
 
-                "read" -> read = readScreenAnswer()
+                "read" -> {
+                    read = readScreenAnswer()
+                    narrateStep("Прочитала экран")
+                }
+
                 "wait" -> delay(1200)
                 "send" -> return "Дошла до отправки. Скажи «отправь», и я спрошу подтверждение."
             }
         }
-        return read ?: "Готово: " + done.joinToString(" ")
+        return read ?: "Готово."
     }
 
     /** Явные команды для агента: «сделай на телефоне …», «автопилот …». */
@@ -1164,7 +1306,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(userRow)
             status = RoseStatus.THINKING
             val text = runCatching {
-                RoseAgent(app, settings, client, goSessionId, settings.agentMaxSteps).run(task) { step -> banner = step }
+                RoseAgent(app, settings, client, goSessionId, settings.agentMaxSteps)
+                    .run(
+                        task = task,
+                        onProgress = { step -> banner = step },
+                        onStepDone = { action -> narrateStep(action) },
+                    )
             }.getOrElse { error ->
                 if (error is CancellationException) throw error
                 CrashLog.write("agent", "телефон: $error")
@@ -1195,6 +1342,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         pendingSendAt = 0L
         pendingSendPackage = null
         directDictation = false
+        narration = ""
         Voice.stop()
         partial = ""
         status = RoseStatus.IDLE
@@ -1544,7 +1692,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(userRow)
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    client.complete(settings, conversation(), sessionId = goSessionId)
+                    val block = memory.promptBlock()
+                    val promptSettings = if (block.isBlank()) {
+                        settings
+                    } else {
+                        settings.copy(
+                            personality = settings.personality + "\n\n" + block,
+                        )
+                    }
+                    client.complete(promptSettings, conversation(), sessionId = goSessionId)
                 }
                 val clean = cleanReply(reply)
                 val roseRow = withContext(Dispatchers.IO) {
@@ -1562,6 +1718,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun speak(text: String) {
+        narration = ""
         status = RoseStatus.SPEAKING
         Voice.speak(
             getApplication(),

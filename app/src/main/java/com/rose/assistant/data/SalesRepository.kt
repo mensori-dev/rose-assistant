@@ -354,6 +354,40 @@ class SalesRepository(context: Context) {
         } ?: throw IllegalStateException("Не смогла записать файл.")
     }
 
+    /** Таблица для Google Таблиц и Excel: CSV с BOM, чтобы кириллица не ломалась. */
+    fun exportCsvTo(uri: Uri) {
+        val out = StringBuilder()
+        out.append('\uFEFF')
+        out.append(
+            "name,channel,phone,city,niche,site,address,status,notes,last_out,next_follow_up\n",
+        )
+        db.readableDatabase.rawQuery("SELECT * FROM leads ORDER BY created_at ASC", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val lead = cursor.toLead()
+                val row = listOf(
+                    lead.name,
+                    lead.channel,
+                    lead.phone.orEmpty(),
+                    lead.city,
+                    lead.niche,
+                    lead.site,
+                    lead.address,
+                    lead.status,
+                    lead.notes,
+                    (lead.lastOutAt ?: 0).toString(),
+                    (lead.nextFollowUpAt ?: 0).toString(),
+                )
+                out.append(row.joinToString(",") { csvCell(it) }).append('\n')
+            }
+        }
+        appContext.contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(out.toString().toByteArray(Charsets.UTF_8))
+        } ?: throw IllegalStateException("Не смогла записать таблицу.")
+    }
+
+    private fun csvCell(value: String): String =
+        "\"" + value.replace("\"", "\"\"") + "\""
+
     // ---------- Партии ----------
 
     fun latestBatch(): Batch? {

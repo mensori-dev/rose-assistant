@@ -196,6 +196,17 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun exportCsvTo(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { repo.exportCsvTo(uri) }
+                banner = "Таблица выгружена. Открой её в Google Таблицах или Excel."
+            } catch (e: Exception) {
+                banner = e.message ?: "Не получилось выгрузить таблицу."
+            }
+        }
+    }
+
     fun generateBatch() {
         if (generating) return
         generating = true

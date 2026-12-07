@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,6 +107,9 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     var githubRepo by remember { mutableStateOf(settings.githubRepo) }
     var githubBranch by remember { mutableStateOf(settings.githubBranch) }
     var saved by remember { mutableStateOf(false) }
+    var memoryDraft by remember { mutableStateOf("") }
+    var showVoice by remember { mutableStateOf(false) }
+    var showIsland by remember { mutableStateOf(false) }
     var showSystemVoices by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showAllModels by remember { mutableStateOf(false) }
@@ -115,6 +120,10 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val voices = rememberRuVoices()
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
+    val anchors = remember { mutableMapOf<String, BringIntoViewRequester>() }
+    fun anchor(title: String): BringIntoViewRequester =
+        anchors.getOrPut(title) { BringIntoViewRequester() }
     val piperReady = VoiceFiles.piperInstalled(context)
     val supertonicReady = VoiceFiles.supertonicInstalled(context)
     val kwsReady = VoiceFiles.kwsInstalled(context)
@@ -131,7 +140,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp),
         ) {
             Row(
@@ -154,7 +163,31 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             }
 
-            SectionTitle("Мозги")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "Мозги" to "Мозги",
+                    "Голос" to "Голос",
+                    "Живой" to "Живой режим",
+                    "Память" to "Память",
+                    "Экран" to "Экран и руки",
+                    "Островок" to "Островок и аватар",
+                    "Код" to "Код на телефоне",
+                ).forEach { (label, title) ->
+                    PresetChip(label) {
+                        if (title == "Голос") showVoice = true
+                        if (title == "Островок и аватар") showIsland = true
+                        scope.launch { anchor(title).bringIntoView() }
+                    }
+                }
+            }
+
+            SectionTitle("Мозги", Modifier.bringIntoViewRequester(anchor("Мозги")))
 
             Row(
                 modifier = Modifier
@@ -321,7 +354,13 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            SectionTitle("Голос")
+            CollapsibleHeader(
+                text = "Голос",
+                open = showVoice,
+                onToggle = { showVoice = !showVoice },
+                modifier = Modifier.bringIntoViewRequester(anchor("Голос")),
+            )
+            if (showVoice) {
 
             if (PiperEngine.TEMPORARILY_DISABLED) {
                 Text(
@@ -537,6 +576,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     },
                 )
             }
+            }
 
             SectionTitle("Слово «Роуз»")
 
@@ -613,7 +653,119 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 Text("Разрешить поверх окон")
             }
 
-            SectionTitle("Экран и руки")
+            SectionTitle("Живой режим", Modifier.bringIntoViewRequester(anchor("Живой режим")))
+
+            Text(
+                text = "Rose смотрит на экран после каждого шага и говорит, что видит. " +
+                    "Для картинок нужна модель с пометкой «видит фото».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            )
+            SwitchLine(
+                label = "Озвучивать каждый шаг",
+                checked = settings.narrateSteps,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(narrateSteps = value) }
+                },
+            )
+            SwitchLine(
+                label = "Смотреть на экран (зрение)",
+                checked = settings.liveVision,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(liveVision = value) }
+                },
+            )
+            Text(
+                text = "Модель для зрения",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChoiceChip("Как основная", settings.visionModel.isBlank()) {
+                    vm.updateSettings { it.copy(visionModel = "") }
+                }
+                visionModelIds().forEach { id ->
+                    ChoiceChip(id, settings.visionModel == id) {
+                        vm.updateSettings { it.copy(visionModel = id) }
+                    }
+                }
+            }
+            Text(
+                text = "Если модель не видит картинки, Rose скажет и перейдёт на текст.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+
+            SectionTitle("Память", Modifier.bringIntoViewRequester(anchor("Память")))
+
+            Text(
+                text = "Факты, которые Rose помнит между сессиями. Она подмешивает их " +
+                    "в ответы, но не пересказывает без вопроса.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            )
+            val facts = remember(vm.memoryRevision) { vm.memoryFacts() }
+            facts.forEach { fact ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = fact,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                    )
+                    TextButton(onClick = { vm.removeMemoryFact(fact) }) { Text("×") }
+                }
+            }
+            if (facts.isEmpty()) {
+                Text(
+                    text = "Пока пусто. Скажи «запомни: …» или добавь ниже.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = memoryDraft,
+                    onValueChange = { memoryDraft = it },
+                    label = { Text("Новый факт") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        if (memoryDraft.isNotBlank()) {
+                            vm.addMemoryFact(memoryDraft)
+                            memoryDraft = ""
+                        }
+                    },
+                ) {
+                    Text("Запомнить")
+                }
+            }
+            if (facts.isNotEmpty()) {
+                TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
+            }
+
+            SectionTitle("Экран и руки", Modifier.bringIntoViewRequester(anchor("Экран и руки")))
 
             var eyesOn by remember { mutableStateOf(RoseEyes.isEnabled(context)) }
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -657,7 +809,13 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
 
-            SectionTitle("Островок и аватар")
+            CollapsibleHeader(
+                text = "Островок и аватар",
+                open = showIsland,
+                onToggle = { showIsland = !showIsland },
+                modifier = Modifier.bringIntoViewRequester(anchor("Островок и аватар")),
+            )
+            if (showIsland) {
 
             var overlayOn by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -751,6 +909,47 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "По горизонтали",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = settings.islandX.coerceIn(0f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandX = value) }
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "По вертикали",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = settings.islandY.coerceIn(0f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandY = value) }
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+
             Text(
                 text = "Сворачивать чат",
                 style = MaterialTheme.typography.bodySmall,
@@ -793,7 +992,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 },
             )
             SwitchLine(
-                label = "Жук гуляет сам",
+                label = "Жук гуляет сам (выкл — стоит на месте)",
                 checked = settings.islandRoam,
                 onChange = { value ->
                     vm.updateSettings { it.copy(islandRoam = value) }
@@ -834,8 +1033,8 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 }
             }
             Text(
-                text = "Без лимита: сторож всё равно остановит, если экран не меняется " +
-                    "три шага подряд.",
+                text = "Без лимита: сторож остановит, если экран не меняется пять шагов " +
+                    "подряд или три раза повторяется одно и то же действие.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
@@ -865,8 +1064,9 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
+            }
 
-            SectionTitle("Код на телефоне")
+            SectionTitle("Код на телефоне", Modifier.bringIntoViewRequester(anchor("Код на телефоне")))
 
             Text(
                 text = "Rose правит файлы в GitHub и запускает сборку APK в Actions. " +
@@ -1140,14 +1340,33 @@ private fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> U
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+private fun CollapsibleHeader(
+    text: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text.uppercase() + if (open) "  ▾" else "  ▸",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        letterSpacing = 2.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = modifier
+            .clickable(onClick = onToggle)
+            .padding(top = 24.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         letterSpacing = 2.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
+        modifier = modifier.padding(top = 24.dp, bottom = 8.dp),
     )
 }
 
@@ -1302,6 +1521,13 @@ private val API_PRESETS = listOf(
         "@cf/zai-org/glm-4.7-flash",
     ),
 )
+
+private fun visionModelIds(): List<String> =
+    ALL_MODEL_IDS
+        .mapNotNull { modelOption(it) }
+        .filter { it.vision }
+        .map { it.id }
+        .distinct()
 
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {

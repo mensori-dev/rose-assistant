@@ -37,7 +37,11 @@ class RoseAgent(
         val message: String = "",
     )
 
-    suspend fun run(task: String, onProgress: (String) -> Unit): String {
+    suspend fun run(
+        task: String,
+        onProgress: (String) -> Unit,
+        onStepDone: suspend (String) -> Unit = {},
+    ): String {
         if (!settings.isConfigured) return "Сначала заполни настройки API."
         if (!RoseEyes.isEnabled(context)) return RoseEyes.NO_ACCESS
 
@@ -50,8 +54,13 @@ class RoseAgent(
         var lastScreen = ""
         var repeats = 0
         var stillScreen = 0
+        var parseFails = 0
+        var executed = 0
 
         while (maxSteps <= 0 || step < maxSteps) {
+            if (maxSteps <= 0 && step >= MAX_ABSOLUTE_STEPS) {
+                return "Остановилась: слишком много шагов. Проверь экран."
+            }
             val screen = RoseEyes.read()
             val lines = screen?.lines.orEmpty()
                 .map { it.trim() }
@@ -81,9 +90,14 @@ class RoseAgent(
                 content = "Экран (${screen?.packageName.orEmpty()}):\n$snapshot\n\n" +
                     "Верни ровно один JSON.",
             )
+            val recent = if (history.size > 9) {
+                listOf(history.first()) + history.drop(1).takeLast(8)
+            } else {
+                history
+            }
             val reply = client.complete(
                 settings = agentSettings,
-                history = history + stepPrompt,
+                history = recent + stepPrompt,
                 sessionId = sessionId,
                 capabilities = null,
             )
@@ -91,6 +105,10 @@ class RoseAgent(
 
             val action = parse(reply)
             if (action == null) {
+                parseFails++
+                if (parseFails >= 3) {
+                    return "Модель не возвращает JSON. Остановилась, чтобы не жечь лимит."
+                }
                 history += ChatMessage(
                     role = "user",
                     content = "Это не JSON. Верни ровно один JSON-объект, без текста вокруг.",
@@ -98,9 +116,10 @@ class RoseAgent(
                 step++
                 continue
             }
+            parseFails = 0
 
             val signature = action.action + "|" + action.text + "|" + action.app
-            if (snapshot == lastScreen) {
+            if (action.action != "wait" && snapshot == lastScreen) {
                 stillScreen++
                 if (stillScreen >= 5) {
                     return "Застряла: экран не меняется пять шагов подряд. Остановилась."
@@ -108,7 +127,9 @@ class RoseAgent(
             } else {
                 stillScreen = 0
             }
-            if (signature == lastAction && snapshot == lastScreen) {
+            if (signature == lastAction && snapshot == lastScreen &&
+                action.action != "wait"
+            ) {
                 repeats++
                 if (repeats >= 2) {
                     return "Застряла: три раза подряд одно и то же, экран не меняется. Остановилась."
@@ -120,17 +141,28 @@ class RoseAgent(
             lastScreen = snapshot
 
             when (action.action) {
-                "done" -> return action.message.ifBlank { "Готово." }
+                "done" -> {
+                    if (executed == 0) {
+                        return "Я не сделала ни одного действия. Проверь, что приложение " +
+                            "открылось и доступность включена."
+                    }
+                    return action.message.ifBlank { "Готово." }
+                }
                 "ask" -> return action.message.ifBlank { "Нужно уточнение." }
                 else -> {
                     onProgress(progressText(action))
                     val result = runCatching {
                         execute(action, screen?.packageName.orEmpty())
                     }.getOrElse { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                         "Ошибка: ${error.message ?: error.javaClass.simpleName}"
                     }
                     if (result.startsWith(DANGER_PREFIX)) {
                         return result.removePrefix(DANGER_PREFIX)
+                    }
+                    if (action.action != "wait") {
+                        executed++
+                        onStepDone(progressText(action))
                     }
                     history += ChatMessage(role = "user", content = "Результат: $result")
                     delay(700)
@@ -150,9 +182,9 @@ class RoseAgent(
             val text = action.text.trim()
             when {
                 text.isBlank() -> "Не указан текст для нажатия."
-                DangerousActions.isDangerousPackage(packageName) ->
-                    "$DANGER_PREFIX Это банк или платёжное приложение. Сама не нажимаю: " +
-                        "сделай это сам."
+                DangerousActions.isDangerousPackage(packageName) || packageName.isBlank() ->
+                    "$DANGER_PREFIX Это банк, платёжное приложение или неизвестный экран. " +
+                        "Сама не нажимаю: сделай это сам."
                 DangerousActions.isDangerous(text) ->
                     "$DANGER_PREFIX На экране «$text». Нажми сам или скажи " +
                         "«нажми $text», и я спрошу подтверждение."
@@ -163,20 +195,29 @@ class RoseAgent(
         "type" -> {
             when {
                 action.text.isBlank() -> "Не указан текст."
-                DangerousActions.isDangerousPackage(packageName) ->
-                    "$DANGER_PREFIX В банке или платёжном приложении я не печатаю. Сделай сам."
+                DangerousActions.isDangerousPackage(packageName) || packageName.isBlank() ->
+                    "$DANGER_PREFIX В банке, платёжном приложении или неизвестном экране " +
+                        "я не печатаю. Сделай сам."
                 else -> RoseEyes.type(action.text)
             }
         }
 
         "scroll" -> {
+            val before = RoseEyes.read()?.text()
             val down = action.direction.lowercase(Locale.ROOT) != "up"
             val count = action.count.coerceIn(1, 5)
             repeat(count) {
                 RoseEyes.scroll(down)
                 if (count > 1) delay(500)
             }
-            if (down) "Листнула вниз ($count)." else "Листнула вверх ($count)."
+            val after = RoseEyes.read()?.text()
+            if (before != null && after == before) {
+                "Экран не изменился после свайпа."
+            } else if (down) {
+                "Листнула вниз ($count)."
+            } else {
+                "Листнула вверх ($count)."
+            }
         }
 
         "back" -> RoseEyes.back()
@@ -250,6 +291,7 @@ class RoseAgent(
 
     private companion object {
         const val DANGER_PREFIX = "СТОП: "
+        const val MAX_ABSOLUTE_STEPS = 200
 
         val PROMPT = """
             Ты Rose, исполнитель действий на Android-телефоне. У тебя есть служба

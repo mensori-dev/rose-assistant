@@ -77,10 +77,10 @@ fun LeadsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
     ) { uri ->
         uri?.let { vm.importFrom(it) }
     }
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
+    val csvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
-        uri?.let { vm.exportTo(it) }
+        uri?.let { vm.exportCsvTo(it) }
     }
 
     val selected = vm.selectedLead
@@ -121,8 +121,12 @@ fun LeadsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
             IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
                 Icon(Icons.Filled.FileUpload, contentDescription = "Импорт базы", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = { exportLauncher.launch("rose-leads.json") }) {
-                Icon(Icons.Filled.FileDownload, contentDescription = "Экспорт базы", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { csvLauncher.launch("rose-leads.csv") }) {
+                Icon(
+                    Icons.Filled.FileDownload,
+                    contentDescription = "Экспорт таблицы",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             IconButton(onClick = { addDialog = true }) {
                 Icon(Icons.Filled.Add, contentDescription = "Добавить лида", tint = MaterialTheme.colorScheme.primary)
