@@ -35,6 +35,7 @@ import com.rose.assistant.voice.Voice
 import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -119,6 +120,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Действие, которое ждёт «да»: сейчас это отправка сообщения. */
     private var pendingSend: (suspend () -> String)? = null
+
+    /** Текущая команда глаз/рук и текущий ответ модели: их можно остановить. */
+    private var eyesJob: Job? = null
+    private var replyJob: Job? = null
 
     /** Абсолютный путь к приложенному фото, которое ещё не отправлено. */
     var pendingImage by mutableStateOf<String?>(null)
@@ -497,6 +502,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val clean = text.trim()
         val image = pendingImage
         if (clean.isBlank() && image == null) return
+        if (isStop(clean)) {
+            stopEverything()
+            answerTo(clean, "Стою.")
+            return
+        }
         if (status == RoseStatus.THINKING) {
             banner = "Я ещё думаю над предыдущим. Секунду."
             return
@@ -517,6 +527,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val text = draft.trim()
         val image = pendingImage
         if (text.isBlank() && image == null) return
+        if (isStop(text)) {
+            stopEverything()
+            answerTo(text, "Стою.")
+            return
+        }
         if (status == RoseStatus.THINKING) {
             banner = "Я ещё думаю над предыдущим. Секунду."
             return
@@ -643,6 +658,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
+            cmd.contains("посмотри на экран") || cmd.contains("сними экран") ||
+                cmd.contains("скриншот") || cmd.contains("что видно на экране") -> {
+                eyesAction(raw) { describeScreenshot() }
+                true
+            }
+
             body.startsWith("открой ") -> {
                 val rest = body.removePrefix("открой ").trim()
                 val target = rest.substringBefore(" и ").trim()
@@ -698,6 +719,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** «Стоп» работает всегда, даже когда Rose думает или уже лезет в экран. */
+    private fun isStop(text: String): Boolean {
+        val clean = text.trim().lowercase(Locale.ROOT).trim('!', '.', ',', ' ')
+        return clean in setOf("стоп", "стой", "остановись", "замри", "хватит")
+    }
+
+    private fun stopEverything() {
+        eyesJob?.cancel()
+        eyesJob = null
+        replyJob?.cancel()
+        replyJob = null
+        pendingSend = null
+        Voice.stop()
+        partial = ""
+        status = RoseStatus.IDLE
+    }
+
     /** Ответ в ленту и голосом, с записью реплики человека. */
     private fun answerTo(raw: String, text: String) {
         viewModelScope.launch {
@@ -716,7 +754,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * что доступ выдан, потом действие, потом ответ в ленту и голосом.
      */
     private fun eyesAction(raw: String, block: suspend () -> String) {
-        viewModelScope.launch {
+        eyesJob?.cancel()
+        eyesJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
             appendMessage(userRow)
             status = RoseStatus.THINKING
@@ -734,6 +773,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(roseRow)
             speak(text)
         }
+    }
+
+    /** Снимок экрана и вопрос модели со зрением: что открыто и что видно. */
+    private suspend fun describeScreenshot(): String {
+        if (!settings.isConfigured) return "Сначала заполни настройки API."
+        val file = RoseEyes.screenshot(getApplication())
+            ?: return "Не смогла снять экран: система не дала. Может, окно защищено."
+        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+        if (bytes.isEmpty()) return "Снимок пустой, экран не отдался."
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val prompt = "Это снимок моего экрана. Коротко по-русски, двумя-тремя фразами: " +
+            "что открыто и что важного видно. Только по картинке, ничего не выдумывай."
+        return runCatching {
+            client.complete(
+                settings = settings,
+                history = listOf(
+                    ChatMessage(role = "user", content = prompt, imageBase64 = base64),
+                ),
+                sessionId = goSessionId,
+            )
+        }.getOrElse { "Снимок сделала, но модель не ответила: ${it.message ?: "ошибка"}." }
     }
 
     /** Открывает что угодно: известный мессенджер или любое приложение по имени. */
@@ -841,7 +901,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         pendingImage = null
         status = RoseStatus.THINKING
-        viewModelScope.launch {
+        replyJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) {
                 chat.insert(
                     fromUser = true,

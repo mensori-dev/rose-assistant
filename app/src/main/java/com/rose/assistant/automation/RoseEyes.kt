@@ -5,13 +5,20 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 
 /**
  * Приложения, в которых Rose работает руками: открыть, прочитать, напечатать,
@@ -235,6 +242,68 @@ object RoseEyes {
             BROKEN
         }
     }
+
+    /** Снимок экрана для зрения модели. null, если система не дала (защищённое окно). */
+    suspend fun screenshot(context: Context): File? = withContext(Dispatchers.Main) {
+        val service = connected ?: return@withContext null
+        suspendCancellableCoroutine { cont ->
+            val executor = Executors.newSingleThreadExecutor()
+            var resumed = false
+            fun finish(file: File?) {
+                if (!resumed) {
+                    resumed = true
+                    cont.resume(file)
+                }
+                executor.shutdown()
+            }
+            runCatching {
+                service.takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    executor,
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                            val buffer = result.hardwareBuffer
+                            val bitmap = try {
+                                Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                    ?.copy(Bitmap.Config.ARGB_8888, false)
+                            } finally {
+                                buffer.close()
+                            }
+                            finish(bitmap?.let { saveShot(context, it) })
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            finish(null)
+                        }
+                    },
+                )
+            }.onFailure { finish(null) }
+        }
+    }
+
+    private fun saveShot(context: Context, source: Bitmap): File? = runCatching {
+        val dir = File(context.cacheDir, "eyes").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val longest = maxOf(source.width, source.height)
+        val scale = if (longest > 1280) 1280f / longest else 1f
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                source,
+                (source.width * scale).toInt().coerceAtLeast(1),
+                (source.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            source
+        }
+        val file = File(dir, "shot.jpg")
+        FileOutputStream(file).use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        }
+        if (scaled !== source) scaled.recycle()
+        source.recycle()
+        file
+    }.getOrNull()
 
     // --- внутреннее ---
 
