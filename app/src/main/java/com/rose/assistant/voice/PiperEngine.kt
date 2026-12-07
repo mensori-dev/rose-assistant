@@ -106,58 +106,75 @@ object PiperEngine {
                 }
                 CrashLog.write("piper", "phonemes ready, sentences=${codepoints.size}")
 
-                val sampleRate = engine.sampleRate()
-                val minBuffer = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_FLOAT,
-                )
-                val buffer = if (minBuffer > 0) minBuffer * 2 else 32768
-
-                val attributes = AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-                val format = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .setSampleRate(sampleRate)
-                    .build()
-
-                val player = AudioTrack(
-                    attributes,
-                    format,
-                    buffer,
-                    AudioTrack.MODE_STREAM,
-                    AudioManager.AUDIO_SESSION_ID_GENERATE,
-                )
-                track = player
-                currentTrack = player
-                player.play()
-                CrashLog.write("piper", "playback start, sr=$sampleRate")
-
-                val audio = engine.generateWithConfigAndCallback(
+                // Синтез одним куском, без колбэка: меньше слоёв JNI (колбэк в
+                // JNI ищется рефлексией по сигнатуре, и стеклянная лямбда Kotlin
+                // может не совпасть), а голос всё равно появляется через пару
+                // секунд после ответа. 07.12: первый синтез на 2.0.3 всё равно
+                // роняет процесс, пока TEMPORARILY_DISABLED.
+                val generated = engine.generateWithConfig(
                     text = "",
                     config = GenerationConfig(speed = rate, phonemeCodepoints = codepoints),
-                ) { samples ->
-                    if (stopRequested) {
-                        0
-                    } else {
-                        player.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                        1
-                    }
-                }
+                )
+                val samples = generated.samples
+                CrashLog.write(
+                    "piper",
+                    "generated, samples=${samples.size}, sr=${generated.sampleRate}",
+                )
+                if (samples.isNotEmpty() && !stopRequested) {
+                    val sampleRate = generated.sampleRate
+                    val minBuffer = AudioTrack.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_FLOAT,
+                    )
+                    val buffer = if (minBuffer > 0) minBuffer * 2 else 32768
 
-                // Ждём, пока доиграет то, что уже в буфере.
-                val totalFrames = audio.samples.size
-                val deadline = System.currentTimeMillis() + 20_000
-                while (!stopRequested &&
-                    player.playbackHeadPosition < totalFrames &&
-                    System.currentTimeMillis() < deadline
-                ) {
-                    Thread.sleep(40)
+                    val attributes = AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                    val format = AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setSampleRate(sampleRate)
+                        .build()
+
+                    val player = AudioTrack(
+                        attributes,
+                        format,
+                        buffer,
+                        AudioTrack.MODE_STREAM,
+                        AudioManager.AUDIO_SESSION_ID_GENERATE,
+                    )
+                    track = player
+                    currentTrack = player
+                    player.play()
+                    CrashLog.write("piper", "playback start, sr=$sampleRate")
+
+                    var offset = 0
+                    val block = (buffer / 4).coerceAtLeast(1024)
+                    while (offset < samples.size && !stopRequested) {
+                        val count = minOf(block, samples.size - offset)
+                        val written = player.write(
+                            samples,
+                            offset,
+                            count,
+                            AudioTrack.WRITE_BLOCKING,
+                        )
+                        if (written <= 0) break
+                        offset += written
+                    }
+
+                    // Ждём, пока доиграет то, что уже в буфере.
+                    val deadline = System.currentTimeMillis() + 20_000
+                    while (!stopRequested &&
+                        player.playbackHeadPosition < samples.size &&
+                        System.currentTimeMillis() < deadline
+                    ) {
+                        Thread.sleep(40)
+                    }
+                    CrashLog.write("piper", "playback done, frames=${samples.size}")
                 }
-                CrashLog.write("piper", "playback done, frames=$totalFrames")
             }
         } catch (t: Throwable) {
             CrashLog.write("piper", "speak failed: $t")
