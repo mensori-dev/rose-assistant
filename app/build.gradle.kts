@@ -22,6 +22,17 @@ android {
         }
     }
 
+    signingConfigs {
+        getByName("debug") {
+            // Один и тот же ключ на телефоне и в GitHub Actions: APK из CI
+            // ставится поверх установленного, без удаления и потери данных.
+            storeFile = File(System.getProperty("user.home"), ".android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
