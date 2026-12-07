@@ -9,9 +9,6 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize
 import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
 import com.rose.assistant.CrashLog
 import java.io.File
@@ -19,18 +16,16 @@ import java.io.File
 /** Офлайн-голоса, которые Rose умеет держать на телефоне. */
 enum class PiperVoice(val dirName: String, val modelFile: String, val title: String) {
     IRINA(VoiceFiles.PIPER_DIR, VoiceFiles.PIPER_MODEL, "Ирина"),
-    MMS(VoiceFiles.MMS_DIR, VoiceFiles.MMS_MODEL, "MMS"),
     ;
 
     companion object {
-        fun of(mode: String): PiperVoice = if (mode == VoiceFiles.VOICE_MMS) MMS else IRINA
+        fun of(@Suppress("UNUSED_PARAMETER") mode: String): PiperVoice = IRINA
     }
 }
 
 /**
  * Живые голоса Rose на sherpa-onnx, полностью на телефоне.
- * Ирина идёт через piper-фонемизатор, MMS работает по буквам: у неё
- * в tokens.txt кириллица, поэтому espeak ей не нужен.
+ * Ирина идёт через piper-фонемизатор: русский текст → фонемы → wav.
  *
  * Синтез и воспроизведение блокирующие, вызывать с IO-диспетчера.
  * Любая ошибка возвращается строкой, а не бросается: озвучка не должна
@@ -67,41 +62,23 @@ object PiperEngine {
         if (!isInstalled(context, voice)) return "голос не скачан"
         return try {
             val dir = modelDir(context, voice).absolutePath
-            val engine = when (voice) {
-                PiperVoice.IRINA -> {
-                    if (!phonemizerReady) {
-                        CrashLog.write("piper", "init phonemizer")
-                        val code = piperPhonemizeInitialize(context.applicationContext)
-                        // espeak при успехе возвращает частоту дискретизации (22050),
-                        // ошибка это только отрицательное значение.
-                        if (code < 0) return "фонемизатор не поднялся, код $code"
-                        phonemizerReady = true
-                    }
-                    CrashLog.write("piper", "init model irina")
-                    OfflineTts(
-                        config = getOfflineTtsConfig(
-                            modelDir = dir,
-                            modelName = voice.modelFile,
-                            numThreads = 2,
-                        ),
-                    )
+            val engine = run {
+                if (!phonemizerReady) {
+                    CrashLog.write("piper", "init phonemizer")
+                    val code = piperPhonemizeInitialize(context.applicationContext)
+                    // espeak при успехе возвращает частоту дискретизации (22050),
+                    // ошибка это только отрицательное значение.
+                    if (code < 0) return "фонемизатор не поднялся, код $code"
+                    phonemizerReady = true
                 }
-
-                PiperVoice.MMS -> {
-                    CrashLog.write("piper", "init model mms")
-                    OfflineTts(
-                        config = OfflineTtsConfig(
-                            model = OfflineTtsModelConfig(
-                                vits = OfflineTtsVitsModelConfig(
-                                    model = File(dir, voice.modelFile).absolutePath,
-                                    tokens = File(dir, "tokens.txt").absolutePath,
-                                ),
-                                numThreads = 2,
-                            ),
-                            maxNumSentences = 1,
-                        ),
-                    )
-                }
+                CrashLog.write("piper", "init model irina")
+                OfflineTts(
+                    config = getOfflineTtsConfig(
+                        modelDir = dir,
+                        modelName = voice.modelFile,
+                        numThreads = 2,
+                    ),
+                )
             }
             engines[voice] = engine
             CrashLog.write("piper", "model ${voice.title} ready, sr=${engine.sampleRate()}")
@@ -140,32 +117,20 @@ object PiperEngine {
         var track: AudioTrack? = null
         var error: String? = null
         try {
-            val generated = when (voice) {
-                PiperVoice.IRINA -> {
-                    val codepoints = phonemize(context, engine, text)
-                    if (codepoints == null || codepoints.isEmpty()) {
-                        error = "не из чего синтезировать"
-                        null
-                    } else {
-                        // Синтез одним куском, без колбэка JNI: колбэк ищется
-                        // рефлексией по сигнатуре, а лямбда Kotlin может не
-                        // совпасть (тот самый вылет).
-                        engine.generateWithConfig(
-                            text = "",
-                            config = GenerationConfig(
-                                speed = rate,
-                                phonemeCodepoints = codepoints,
-                            ),
-                        )
-                    }
-                }
-
-                // MMS читает по буквам своим character-frontend: цифры
-                // разворачиваем в слова, остальное она разберёт сама.
-                PiperVoice.MMS -> engine.generate(
-                    text = Numbers.toWords(clean(text)),
-                    sid = 0,
-                    speed = rate,
+            val codepoints = phonemize(context, engine, text)
+            val generated = if (codepoints == null || codepoints.isEmpty()) {
+                error = "не из чего синтезировать"
+                null
+            } else {
+                // Синтез одним куском, без колбэка JNI: колбэк ищется
+                // рефлексией по сигнатуре, а лямбда Kotlin может не
+                // совпасть (тот самый вылет).
+                engine.generateWithConfig(
+                    text = "",
+                    config = GenerationConfig(
+                        speed = rate,
+                        phonemeCodepoints = codepoints,
+                    ),
                 )
             }
             val samples = generated?.samples ?: FloatArray(0)
@@ -286,80 +251,3 @@ object PiperEngine {
             .trim()
 }
 
-/** Русские числительные для голоса: MMS не умеет читать цифры как числа. */
-object Numbers {
-
-    private val units = listOf(
-        "ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
-        "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать",
-        "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
-    )
-    private val tens = listOf(
-        "", "", "двадцать", "тридцать", "сорок", "пятьдесят",
-        "шестьдесят", "семьдесят", "восемьдесят", "девяносто",
-    )
-    private val hundreds = listOf(
-        "", "сто", "двести", "триста", "четыреста", "пятьсот",
-        "шестьсот", "семьсот", "восемьсот", "девятьсот",
-    )
-
-    fun toWords(text: String): String =
-        Regex("\\d+").replace(text) { match ->
-            runCatching { say(match.value.toLong()) }.getOrDefault(match.value)
-        }
-
-    private fun say(value: Long): String {
-        if (value == 0L) return "ноль"
-        if (value < 0) return "минус " + say(-value)
-        val parts = ArrayList<String>()
-        var rest = value
-        val millions = rest / 1_000_000
-        if (millions > 0) {
-            parts += triplet(millions, feminine = false)
-            parts += plural(millions, "миллион", "миллиона", "миллионов")
-            rest %= 1_000_000
-        }
-        val thousands = rest / 1_000
-        if (thousands > 0) {
-            parts += triplet(thousands, feminine = true)
-            parts += plural(thousands, "тысяча", "тысячи", "тысяч")
-            rest %= 1_000
-        }
-        if (rest > 0) parts += triplet(rest, feminine = false)
-        return parts.filter { it.isNotBlank() }.joinToString(" ")
-    }
-
-    private fun triplet(value: Long, feminine: Boolean): String {
-        val parts = ArrayList<String>()
-        val h = (value / 100).toInt()
-        val t = ((value % 100) / 10).toInt()
-        val u = (value % 10).toInt()
-        if (h > 0) parts += hundreds[h]
-        when {
-            t == 1 -> parts += units[10 + u]
-            else -> {
-                if (t > 1) parts += tens[t]
-                if (u > 0) {
-                    parts += when {
-                        !feminine -> units[u]
-                        u == 1 -> "одна"
-                        u == 2 -> "две"
-                        else -> units[u]
-                    }
-                }
-            }
-        }
-        return parts.joinToString(" ")
-    }
-
-    private fun plural(value: Long, one: String, few: String, many: String): String {
-        val mod100 = (value % 100).toInt()
-        val mod10 = (value % 10).toInt()
-        return when {
-            mod100 in 11..14 -> many
-            mod10 == 1 -> one
-            mod10 in 2..4 -> few
-            else -> many
-        }
-    }
-}

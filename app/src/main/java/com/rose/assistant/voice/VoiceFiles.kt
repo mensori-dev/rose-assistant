@@ -13,12 +13,9 @@ import java.util.zip.ZipInputStream
 object VoiceFiles {
 
     const val PIPER_DIR = "voice-piper"
-    const val MMS_DIR = "voice-mms"
     const val KWS_DIR = "voice-kws"
     const val ASR_DIR = "voice-asr"
     const val PIPER_MODEL = "ru_RU-irina-medium.onnx"
-    const val MMS_MODEL = "model.onnx"
-    const val VOICE_MMS = "mms"
     const val KWS_ENCODER = "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_DECODER = "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_JOINER = "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
@@ -30,13 +27,10 @@ object VoiceFiles {
         "https://github.com/mensori-dev/rose-assistant/releases/download/voice-pack-v1"
 
     const val PIPER_URL = "$BASE/rose-voice-irina.zip"
-    const val MMS_URL = "$BASE/rose-voice-mms-ru.zip"
     const val KWS_URL = "$BASE/rose-kws.zip"
     const val ASR_URL = "$BASE/rose-asr-ru.zip"
 
     fun piperDir(context: Context): File = File(context.filesDir, PIPER_DIR)
-
-    fun mmsDir(context: Context): File = File(context.filesDir, MMS_DIR)
 
     fun kwsDir(context: Context): File = File(context.filesDir, KWS_DIR)
 
@@ -46,13 +40,8 @@ object VoiceFiles {
         File(piperDir(context), PIPER_MODEL).exists() &&
             File(piperDir(context), "tokens.txt").exists()
 
-    fun mmsInstalled(context: Context): Boolean =
-        File(mmsDir(context), MMS_MODEL).exists() &&
-            File(mmsDir(context), "tokens.txt").exists()
-
     /** Скачан ли голос для сохранённого режима (system не качается). */
     fun installedFor(context: Context, voiceMode: String): Boolean = when (voiceMode) {
-        VOICE_MMS -> mmsInstalled(context)
         "piper" -> piperInstalled(context)
         else -> true
     }

@@ -57,14 +57,16 @@ class ChatClient {
                 put(
                     "messages",
                     JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", settings.personality))
-                        if (capabilities != null) {
-                            put(
-                                JSONObject()
-                                    .put("role", "system")
-                                    .put("content", capabilities),
-                            )
+                        // Возможности клеим к характеру в одно системное сообщение:
+                        // отдельным блоком модель его чаще игнорирует.
+                        val systemText = buildString {
+                            append(settings.personality)
+                            if (capabilities != null) {
+                                if (isNotEmpty()) append("\n\n")
+                                append(capabilities)
+                            }
                         }
+                        put(JSONObject().put("role", "system").put("content", systemText))
                         history.takeLast(24).forEach { message ->
                             val image = message.imageBase64
                             val content = if (image != null) {

@@ -2,6 +2,7 @@ package com.rose.assistant.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.Locale
 
 data class RoseSettings(
     val apiUrl: String = "https://opencode.ai/inference/go/openai/v1",
@@ -38,21 +39,31 @@ const val DEFAULT_PERSONALITY: String =
         "расслышала или не поняла вопрос, попроси повторить одной короткой фразой."
 
 /**
- * Что Rose умеет на телефоне. Идёт вторым системным сообщением, чтобы модель
- * не отвечала «я в приложения не лезу» и подсказывала команду вместо отказа.
+ * Что Rose умеет на телефоне. Клеится к характеру в одном системном сообщении,
+ * чтобы модель не отвечала «я в приложения не лезу» даже вторым промптом.
  */
 const val ROSE_CAPABILITIES: String =
     "У тебя на этом телефоне есть глаза и руки: служба доступности. По команде " +
-        "ты открываешь любое приложение, читаешь экран, нажимаешь по тексту, " +
-        "печатаешь в поле, нажимаешь «отправить» и возвращаешься назад. Команды " +
-        "разбирает само приложение, тебе их выполнять не нужно. Вот они: " +
-        "«открой <приложение>», «прочитай экран», «посмотри на экран» (снимок и " +
-        "зрение модели), «проверь ВК», «проверь ватсап», " +
-        "«есть уведомления?», «нажми <текст>», «напиши в поле <текст>», " +
-        "«отправь», «листай вниз», «назад», «стоп». Если человек просит сделать что-то из этого, не " +
-        "говори, что не умеешь или не видишь приложения. Подскажи команду, " +
-        "например: «Скажи „проверь ВК“, и я посмотрю». Не выдумывай, что уже " +
-        "сделала: пока экран не прочитан по команде, ты его не видишь."
+        "ты открываешь любое приложение (по ярлыку, имени или пакету), читаешь " +
+        "экран, нажимаешь по тексту, печатаешь в поле, нажимаешь «отправить», " +
+        "листаешь и возвращаешься назад. Команды разбирает само приложение, тебе " +
+        "их выполнять не нужно. Вот они: «открой <приложение>», «зайди в " +
+        "<приложение>», «запусти <приложение>», «пролистай 10», «покажи " +
+        "приложения», «прочитай экран», «посмотри на экран» (снимок и зрение " +
+        "модели), «проверь ВК», «проверь ватсап», «есть уведомления?», «нажми " +
+        "<текст>», «напиши в поле <текст>», «отправь», «назад», «стоп». Свои " +
+        "названия: «запомни: тикток это MargyT». Если человек просит сделать " +
+        "что-то из этого, не говори, что не умеешь или не видишь приложения. " +
+        "Подскажи команду, например: «Скажи „открой тикток“, и я открою». Не " +
+        "выдумывай, что уже сделала: пока экран не прочитан по команде, ты его " +
+        "не видишь."
+
+/** Ключ синонима приложения: без регистра, ё→е, лишние пробелы убраны. */
+fun aliasKey(query: String): String =
+    query.lowercase(Locale.ROOT)
+        .replace('ё', 'е')
+        .trim()
+        .replace(Regex("\\s+"), " ")
 
 class SettingsStore(context: Context) {
 
@@ -61,6 +72,14 @@ class SettingsStore(context: Context) {
 
     fun load(): RoseSettings {
         forceSystemVoiceOnce()
+        // MMS убрали из сборки: если он был выбран, тихо переводим на системный.
+        val storedMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM
+        val voiceMode = if (storedMode == LEGACY_VOICE_MMS) {
+            prefs.edit().putString(KEY_VOICE_MODE, VOICE_SYSTEM).apply()
+            VOICE_SYSTEM
+        } else {
+            storedMode
+        }
         return RoseSettings(
             apiUrl = prefs.getString(KEY_API_URL, "") ?: "",
             apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
@@ -69,7 +88,7 @@ class SettingsStore(context: Context) {
             voiceName = prefs.getString(KEY_VOICE, "") ?: "",
             speechRate = prefs.getFloat(KEY_RATE, 1.0f),
             speechPitch = prefs.getFloat(KEY_PITCH, 1.0f),
-            voiceMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM,
+            voiceMode = voiceMode,
             readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
@@ -79,6 +98,40 @@ class SettingsStore(context: Context) {
                 ?: "mensori-dev/rose-assistant",
             githubBranch = prefs.getString(KEY_GH_BRANCH, "main") ?: "main",
         )
+    }
+
+    /** Свои названия приложений: «тикток» → «MargyT». */
+    fun aliases(): Map<String, String> {
+        val raw = prefs.getString(KEY_APP_ALIASES, "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return raw.lineSequence().mapNotNull { line ->
+            val cut = line.indexOf('=')
+            if (cut <= 0) return@mapNotNull null
+            val key = aliasKey(line.substring(0, cut))
+            val target = line.substring(cut + 1).trim()
+            if (key.isBlank() || target.isBlank()) null else key to target
+        }.toMap()
+    }
+
+    fun aliasFor(query: String): String? = aliases()[aliasKey(query)]
+
+    fun putAlias(alias: String, target: String) {
+        val key = aliasKey(alias)
+        val cleanTarget = target.trim()
+        if (key.isBlank() || cleanTarget.isBlank()) return
+        saveAliases(aliases() + (key to cleanTarget))
+    }
+
+    fun removeAlias(alias: String) {
+        val key = aliasKey(alias)
+        val current = aliases()
+        if (!current.containsKey(key)) return
+        saveAliases(current - key)
+    }
+
+    private fun saveAliases(map: Map<String, String>) {
+        val raw = map.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        prefs.edit().putString(KEY_APP_ALIASES, raw).apply()
     }
 
     /**
@@ -130,6 +183,8 @@ class SettingsStore(context: Context) {
         const val KEY_GH_TOKEN = "github_token"
         const val KEY_GH_REPO = "github_repo"
         const val KEY_GH_BRANCH = "github_branch"
+        const val KEY_APP_ALIASES = "app_aliases"
         const val KEY_VOICE_SYSTEM_FORCED = "voice_system_forced"
+        const val LEGACY_VOICE_MMS = "mms"
     }
 }

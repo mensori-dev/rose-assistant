@@ -368,30 +368,59 @@ object RoseEyes {
 }
 
 /**
- * Поиск установленных приложений по названию: «ютуб», «калькулятор», «банк».
- * Список кэшируется до перезапуска, его хватает на все команды.
+ * Одно установленное приложение: имя пакета и ярлык на иконке.
+ */
+data class InstalledApp(
+    val packageName: String,
+    val label: String,
+)
+
+/**
+ * Поиск установленных приложений: по ярлыку, по пакету, по русскому или
+ * латинскому написанию, с учётом своих синонимов. Список кэшируется до
+ * перезапуска, его хватает на все команды.
  */
 object InstalledApps {
 
-    private var cache: List<Pair<String, String>>? = null
+    private var cache: List<InstalledApp>? = null
 
-    fun find(context: Context, query: String): Pair<String, String>? {
-        val needle = normalize(query)
-        if (needle.isBlank()) return null
+    private const val MIN_SCORE = 45
+    private const val STRONG_SCORE = 85
+
+    /** Приложение по имени. null, если ничего похожего нет. */
+    fun find(context: Context, query: String): InstalledApp? =
+        best(context, query, MIN_SCORE) ?: knownPackage(context, needles(query))
+
+    /**
+     * Уверенное совпадение для команды без глагола: «MargyT», «камера».
+     * Слабые совпадения не берём, иначе обычная фраза откроет что попало.
+     */
+    fun strongMatch(context: Context, query: String): InstalledApp? =
+        best(context, query, STRONG_SCORE) ?: knownPackage(context, needles(query))
+
+    /** До трёх похожих названий, если приложение не нашлось. */
+    fun suggest(context: Context, query: String, limit: Int = 3): List<InstalledApp> {
+        val ns = needles(query)
+        if (ns.isEmpty()) return emptyList()
         val apps = all(context)
-        val alternatives = aliases[needle].orEmpty().map(::normalize)
-
-        fun matches(label: String): Boolean {
-            val name = normalize(label)
-            return name == needle || name.startsWith(needle) || name.contains(needle) ||
-                alternatives.any { alt -> name == alt || name.startsWith(alt) || name.contains(alt) }
+        val scored = apps
+            .map { it to score(it, ns) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        val first = ns.first().firstOrNull()
+        val byLetter = if (first == null) {
+            emptyList()
+        } else {
+            apps.filter { normalize(it.label).startsWith(first) }
+                .sortedBy { normalize(it.label) }
         }
-
-        apps.firstOrNull { matches(it.second) }?.let { return it }
-        return null
+        return (scored + byLetter)
+            .distinctBy { it.packageName }
+            .take(limit)
     }
 
-    fun all(context: Context): List<Pair<String, String>> {
+    fun all(context: Context): List<InstalledApp> {
         cache?.let { return it }
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -400,22 +429,161 @@ object InstalledApps {
         val apps = resolved.mapNotNull { info ->
             val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
             val label = runCatching { info.loadLabel(pm).toString() }.getOrNull() ?: pkg
-            pkg to label
-        }.distinctBy { it.first }
+            InstalledApp(pkg, label)
+        }.distinctBy { it.packageName }
         cache = apps
         return apps
     }
 
+    fun invalidate() {
+        cache = null
+    }
+
+    private fun best(context: Context, query: String, minScore: Int): InstalledApp? {
+        val ns = needles(query)
+        if (ns.isEmpty()) return null
+        val best = all(context)
+            .map { it to score(it, ns) }
+            .maxByOrNull { it.second }
+            ?: return null
+        return if (best.second >= minScore) best.first else null
+    }
+
+    private fun score(app: InstalledApp, ns: List<String>): Int {
+        val label = normalize(app.label)
+        val labelTr = translit(label)
+        val pkg = normalize(app.packageName)
+        var best = 0
+        for (needle in ns) {
+            if (needle.length < 2) continue
+            val value = when {
+                label == needle -> 100
+                labelTr == needle -> 90
+                label.startsWith(needle) -> 85
+                labelTr.startsWith(needle) -> 75
+                label.contains(needle) -> 65
+                labelTr.contains(needle) -> 55
+                pkg == needle -> 50
+                pkg.contains(needle) -> 45
+                needle.length >= 4 && near(label, needle) -> 35
+                else -> 0
+            }
+            if (value > best) best = value
+        }
+        return best
+    }
+
+    /** Варианты запроса: как есть, транслит, синонимы, русские падежи. */
+    private fun needles(query: String): List<String> {
+        val base = normalize(query)
+        if (base.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        out += base
+        out += translit(base)
+        aliases[base]?.forEach { alias ->
+            out += normalize(alias)
+            out += translit(normalize(alias))
+        }
+        // Опечатка в названии: «ютюб» → «ютуб», «тикто» → «тикток».
+        if (base.length >= 3) {
+            aliases.forEach { (ru, latin) ->
+                if (near(base, normalize(ru))) {
+                    out += normalize(ru)
+                    latin.forEach { alias ->
+                        out += normalize(alias)
+                        out += translit(normalize(alias))
+                    }
+                }
+            }
+        }
+        // Сказал «youtube», а ярлык русский «Ютуб»: разворачиваем обратно.
+        aliases.forEach { (ru, latin) ->
+            if (latin.any { normalize(it) == base || translit(base) == normalize(it) }) {
+                out += normalize(ru)
+            }
+        }
+        // «посмотри в ватсапе» → «ватсап», «тиктоке» → «тикток».
+        if (base.length >= 4 && base.last() in "аеиоуыюяйь") {
+            out += base.dropLast(1)
+            if (base.length >= 5) out += base.dropLast(2)
+        }
+        return out.filter { it.length >= 2 }
+    }
+
+    /** Известные пакеты на случай, если ярлык не совпал с названием. */
+    private fun knownPackage(context: Context, ns: List<String>): InstalledApp? {
+        for (needle in ns) {
+            val entry = knownPackages.entries.firstOrNull { (key, _) ->
+                key == needle || key.startsWith(needle) || needle.startsWith(key)
+            } ?: continue
+            for (pkg in entry.value) {
+                val launch = runCatching {
+                    context.packageManager.getLaunchIntentForPackage(pkg)
+                }.getOrNull() ?: continue
+                return InstalledApp(pkg, appLabel(context, pkg) ?: entry.key)
+            }
+        }
+        return null
+    }
+
+    private fun appLabel(context: Context, pkg: String): String? = runCatching {
+        val info = context.packageManager.getApplicationInfo(pkg, 0)
+        context.packageManager.getApplicationLabel(info).toString()
+    }.getOrNull()
+
     private fun normalize(value: String): String =
-        value.lowercase(Locale.ROOT).replace(Regex("[^а-яёa-z0-9]"), "")
+        value.lowercase(Locale.ROOT)
+            .replace('ё', 'е')
+            .replace(Regex("[^а-яa-z0-9]"), "")
+
+    /** Одна правка на опечатку: «ютюб» → «ютуб». */
+    private fun near(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+                continue
+            }
+            if (++edits > 1) return false
+            when {
+                a.length > b.length -> i++
+                b.length > a.length -> j++
+                else -> {
+                    i++
+                    j++
+                }
+            }
+        }
+        return edits + (a.length - i) + (b.length - j) <= 1
+    }
+
+    private fun translit(value: String): String = buildString(value.length + 4) {
+        for (ch in value) append(translitMap[ch] ?: ch)
+    }
+
+    private val translitMap = mapOf(
+        'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d",
+        'е' to "e", 'ё' to "e", 'ж' to "zh", 'з' to "z", 'и' to "i",
+        'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m", 'н' to "n",
+        'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t",
+        'у' to "u", 'ф' to "f", 'х' to "h", 'ц' to "ts", 'ч' to "ch",
+        'ш' to "sh", 'щ' to "sch", 'ъ' to "", 'ы' to "y", 'ь' to "",
+        'э' to "e", 'ю' to "yu", 'я' to "ya",
+    )
 
     /** Русское название → латинская часть имени пакета или ярлыка. */
     private val aliases = mapOf(
-        "ютуб" to listOf("youtube"),
+        "ютуб" to listOf("youtube", "youtube music"),
         "тикток" to listOf("tiktok"),
         "инстаграм" to listOf("instagram"),
         "телеграм" to listOf("telegram"),
         "ватсап" to listOf("whatsapp"),
+        "вотсап" to listOf("whatsapp"),
+        "вацап" to listOf("whatsapp"),
         "вк" to listOf("vkontakte", "vk"),
         "гугл" to listOf("google"),
         "карты" to listOf("maps", "карты"),
@@ -437,7 +605,32 @@ object InstalledApps {
         "тинькофф" to listOf("tinkoff", "тинькофф"),
         "госуслуги" to listOf("gosuslugi", "госуслуги"),
         "яндекс" to listOf("yandex", "яндекс"),
-        "такси" to listOf("такси", "go"),
+        "такси" to listOf("такси", "yandexgo"),
         "погода" to listOf("weather", "погода"),
     )
+
+    /** Пакеты, которые не всегда видно по ярлыку: моды, сборки, регионы. */
+    private val knownPackages = mapOf(
+        "tiktok" to listOf(
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.zhiliaoapp.musically.go",
+            "com.ss.android.ugc.aweme",
+        ),
+        "youtube" to listOf("com.google.android.youtube"),
+        "instagram" to listOf("com.instagram.android"),
+        "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
+        "telegram" to listOf("org.telegram.messenger", "org.telegram.messenger.web"),
+        "vkontakte" to listOf("com.vkontakte.android"),
+        "spotify" to listOf("com.spotify.music"),
+        "discord" to listOf("com.discord"),
+        "netflix" to listOf("com.netflix.mediaclient"),
+        "ozon" to listOf("ru.ozon.app.android"),
+        "wildberries" to listOf("com.wildberries.ru"),
+        "gosuslugi" to listOf("ru.rostel"),
+        "yandex" to listOf("ru.yandex.searchplugin"),
+        "sberbank" to listOf("ru.sberbankmobile"),
+        "tinkoff" to listOf("com.idamob.tinkoff.android"),
+    )
 }
+

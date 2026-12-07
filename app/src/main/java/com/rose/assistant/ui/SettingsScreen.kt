@@ -113,7 +113,6 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val voices = rememberRuVoices()
     val context = LocalContext.current
     val piperReady = VoiceFiles.piperInstalled(context)
-    val mmsReady = VoiceFiles.mmsInstalled(context)
     val kwsReady = VoiceFiles.kwsInstalled(context)
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
@@ -367,45 +366,6 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         )
                     }
                 }
-
-                VoiceRow(
-                    label = if (mmsReady) "Rose, голос MMS" else "MMS, не скачан",
-                    selected = settings.voiceMode == VoiceFiles.VOICE_MMS,
-                    onSelect = {
-                        if (mmsReady) vm.useMmsVoice() else vm.downloadMmsVoice()
-                    },
-                )
-                if (!mmsReady) {
-                    val progress = vm.mmsProgress
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (progress != null) {
-                                "Скачиваю MMS: ${(progress * 100).toInt()}%"
-                            } else {
-                                "Не скачан, весит около 100 МБ. Другой тембр, тоже без интернета."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (progress == null) {
-                            TextButton(onClick = vm::downloadMmsVoice) { Text("Скачать") }
-                        }
-                    }
-                    vm.mmsError?.let { error ->
-                        Text(
-                            text = error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        )
-                    }
-                }
             }
 
             VoiceRow(
@@ -525,7 +485,6 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 Text(
                     when (settings.voiceMode) {
                         VOICE_PIPER -> "Послушать Ирину"
-                        VoiceFiles.VOICE_MMS -> "Послушать MMS"
                         else -> "Послушать системный голос"
                     },
                 )
@@ -614,11 +573,12 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             }
             Text(
                 text = if (eyesOn) {
-                    "Доступ есть. Rose по команде читает экран WhatsApp, ВКонтакте и Telegram, " +
-                        "нажимает, печатает и отправляет. Сама, без команды, ничего не делает."
+                    "Доступ есть. Rose по команде открывает любое приложение, читает экран, " +
+                        "нажимает, печатает, листает и отправляет. Сама, без команды, " +
+                        "ничего не делает."
                 } else {
                     "Сейчас Rose не видит экран. Без этого не работают «проверь ВК», " +
-                        "«прочитай экран», «нажми …», «напиши в поле …»."
+                        "«прочитай экран», «нажми …», «напиши в поле …», «пролистай 10»."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -635,6 +595,14 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             Text(
                 text = "В списке служб найди Rose и включи. Android предупредит, что она " +
                     "видит экран: так и есть, это и есть глаза.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+            Text(
+                text = "Своё название приложения: скажи «запомни: тикток это MargyT», " +
+                    "потом просто «открой тикток». Список того, что Rose видит: " +
+                    "«покажи приложения».",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),

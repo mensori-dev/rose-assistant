@@ -113,12 +113,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     var asrError by mutableStateOf<String?>(null)
 
-    /** 0..1 пока качается второй голос (MMS). */
-    var mmsProgress by mutableStateOf<Float?>(null)
-
-    var mmsError by mutableStateOf<String?>(null)
-        private set
-
     /** Причину сбоя живого голоса пишем в чат один раз за сессию. */
     private var piperFailureLogged = false
 
@@ -181,7 +175,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        cleanupRemovedVoice()
         loadHistory()
+    }
+
+    /** MMS убрали: вычищаем его сотню мегабайт у тех, кто успел скачать. */
+    private fun cleanupRemovedVoice() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                File(app.filesDir, LEGACY_MMS_DIR).deleteRecursively()
+            }
+        }
     }
 
     private fun loadHistory() {
@@ -347,50 +352,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } else {
                 voiceError = "Не скачалось. Проверь связь и попробуй ещё раз."
-            }
-        }
-    }
-
-    fun useMmsVoice() {
-        if (!VoiceFiles.mmsInstalled(getApplication())) {
-            downloadMmsVoice()
-            return
-        }
-        settings = settings.copy(voiceMode = VoiceFiles.VOICE_MMS)
-        store.save(settings)
-        viewModelScope.launch {
-            val error = withContext(Dispatchers.IO) {
-                PiperEngine.ensureLoaded(getApplication(), PiperVoice.MMS)
-            }
-            if (error != null) mmsError = "Голос MMS не завёлся: $error"
-        }
-    }
-
-    fun downloadMmsVoice() {
-        if (mmsProgress != null) return
-        mmsError = null
-        mmsProgress = 0f
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val ok = withContext(Dispatchers.IO) {
-                VoiceFiles.download(
-                    context = app,
-                    urlString = VoiceFiles.MMS_URL,
-                    targetDir = VoiceFiles.mmsDir(app),
-                ) { progress -> mmsProgress = progress }
-            }
-            mmsProgress = null
-            if (ok) {
-                settings = settings.copy(voiceMode = VoiceFiles.VOICE_MMS)
-                store.save(settings)
-                val loadError = withContext(Dispatchers.IO) {
-                    PiperEngine.ensureLoaded(app, PiperVoice.MMS)
-                }
-                if (loadError != null) {
-                    mmsError = "Скачалось, но движок не поднялся: $loadError"
-                }
-            } else {
-                mmsError = "Не скачалось. Проверь связь и попробуй ещё раз."
             }
         }
     }
@@ -586,6 +547,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         fun answer(text: String) = answerTo(raw, text)
 
+        // «Запомни: тикток это MargyT» — свой синоним приложения.
+        ALIAS_ADD.find(raw.trim())?.let { match ->
+            val alias = match.groupValues[1].trim()
+            val target = match.groupValues[2].trim()
+            if (alias.isNotBlank() && target.isNotBlank()) {
+                store.putAlias(alias, target)
+                answer("Запомнила: «$alias» это $target.")
+                return true
+            }
+        }
+        ALIAS_FORGET.find(raw.trim())?.let { match ->
+            val alias = match.groupValues[1].trim()
+            if (alias.isNotBlank()) {
+                store.removeAlias(alias)
+                answer("Забыла про «$alias».")
+                return true
+            }
+        }
+
+        val openRequest = parseOpenRequest(body)
+
         return when {
             cmd.contains("собери партию") || cmd.contains("соберите партию") -> {
                 try {
@@ -702,13 +684,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            body.startsWith("открой ") -> {
-                val rest = body.removePrefix("открой ").trim()
-                val target = rest.substringBefore(" и ").trim()
-                val wantsRead = listOf(
-                    "прочит", "проверь", "посмотри", "что нового", "уведом",
-                ).any { rest.contains(it) }
-                eyesAction(raw) { openAndMaybeRead(target, wantsRead) }
+            cmd.contains("покажи приложения") || cmd.contains("какие приложения") ||
+                cmd.contains("список приложений") || cmd.contains("что установлено") -> {
+                replyAction(raw) { listApps() }
+                true
+            }
+
+            openRequest != null -> {
+                openAppCommand(raw, openRequest.target, openRequest.read)
                 true
             }
 
@@ -739,7 +722,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             body.contains("листай") || body.contains("прокрути") ||
                 body.contains("скролл") || body.contains("пролистай") -> {
                 val down = !body.contains("вверх")
-                eyesAction(raw) { RoseEyes.scroll(down) }
+                val count = parseCount(body)
+                eyesAction(raw) { scrollMany(down, count) }
                 true
             }
 
@@ -753,8 +737,79 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
+            // Одно название без глагола: «MargyT», «камера», «тикток».
+            isBareApp(body) -> {
+                openAppCommand(raw, body, false)
+                true
+            }
+
             else -> false
         }
+    }
+
+    /** Приложение назвали одним словом, без «открой». */
+    private fun isBareApp(body: String): Boolean {
+        if (body.length < 2 || body.split(' ').size > 4) return false
+        if (store.aliasFor(body) != null) return true
+        return InstalledApps.strongMatch(getApplication(), body) != null
+    }
+
+    private data class OpenRequest(val target: String, val read: Boolean)
+
+    /** Глаголы, после которых идёт название приложения. */
+    private fun parseOpenRequest(body: String): OpenRequest? {
+        val verbs = listOf(
+            "открой " to false,
+            "откройте " to false,
+            "зайди в " to false,
+            "зайди " to false,
+            "запусти " to false,
+            "запустите " to false,
+            "перейди в " to false,
+            "посмотри в " to true,
+            "посмотри " to true,
+            "что нового в " to true,
+            "включи приложение " to false,
+        )
+        for ((verb, forceRead) in verbs) {
+            if (!body.startsWith(verb)) continue
+            val rest = body.removePrefix(verb).trim()
+            if (rest.isBlank()) return null
+            val target = rest.substringBefore(" и ").trim()
+            val read = forceRead || listOf(
+                "прочит", "проверь", "посмотри", "что нового", "уведом", "есть ли",
+            ).any { rest.contains(it) }
+            return OpenRequest(target, read)
+        }
+        return null
+    }
+
+    /** «Пролистай 10»: повторяем свайп с паузой, чтобы лента успела подгрузиться. */
+    private suspend fun scrollMany(down: Boolean, count: Int): String {
+        val total = count.coerceIn(1, 30)
+        var last = ""
+        repeat(total) { index ->
+            last = RoseEyes.scroll(down)
+            if (index < total - 1) delay(650)
+        }
+        return if (total == 1) last else "Пролистала $total раз. $last"
+    }
+
+    private fun parseCount(text: String): Int {
+        Regex("\\d+").find(text)?.value?.toIntOrNull()?.let { return it }
+        val words = mapOf(
+            "один" to 1, "одну" to 1, "два" to 2, "две" to 2, "три" to 3,
+            "четыре" to 4, "пять" to 5, "шесть" to 6, "семь" to 7,
+            "восемь" to 8, "девять" to 9, "десять" to 10,
+            "двадцать" to 20, "тридцать" to 30,
+        )
+        val tokens = text.split(' ', ',', '.', '!', '?').filter { it.isNotBlank() }
+        words.entries.firstOrNull { (word, _) -> word in tokens }?.let { return it.value }
+        return 1
+    }
+
+    private fun openAppCommand(raw: String, query: String, read: Boolean) {
+        eyesAction(raw, requireEyes = read) { openAndMaybeRead(query, read) }
     }
 
     /** «Стоп» работает всегда, даже когда Rose думает или уже лезет в экран. */
@@ -900,19 +955,42 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * Команды глаз и рук. Все идут через службу доступности: сначала проверяем,
      * что доступ выдан, потом действие, потом ответ в ленту и голосом.
      */
-    private fun eyesAction(raw: String, block: suspend () -> String) {
+    private fun eyesAction(
+        raw: String,
+        requireEyes: Boolean = true,
+        block: suspend () -> String,
+    ) {
         eyesJob?.cancel()
         eyesJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
             appendMessage(userRow)
             status = RoseStatus.THINKING
-            val text = if (!RoseEyes.isEnabled(getApplication())) {
+            val text = if (requireEyes && !RoseEyes.isEnabled(getApplication())) {
                 RoseEyes.NO_ACCESS
             } else {
                 runCatching { block() }.getOrElse { error ->
                     CrashLog.write("eyes", "команда не вышла: $error")
                     "Не получилось: ${error.message ?: error.javaClass.simpleName}."
                 }
+            }
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(fromUser = false, text = text)
+            }
+            appendMessage(roseRow)
+            speak(text)
+        }
+    }
+
+    /** Локальный ответ без службы доступности: список приложений, синонимы. */
+    private fun replyAction(raw: String, block: suspend () -> String) {
+        eyesJob?.cancel()
+        eyesJob = viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            status = RoseStatus.THINKING
+            val text = runCatching { block() }.getOrElse { error ->
+                CrashLog.write("reply", "команда не вышла: $error")
+                "Не получилось: ${error.message ?: error.javaClass.simpleName}."
             }
             val roseRow = withContext(Dispatchers.IO) {
                 chat.insert(fromUser = false, text = text)
@@ -943,25 +1021,52 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrElse { "Снимок сделала, но модель не ответила: ${it.message ?: "ошибка"}." }
     }
 
-    /** Открывает что угодно: известный мессенджер или любое приложение по имени. */
+    /** Открывает что угодно: известный мессенджер, своё прозвище или приложение. */
     private suspend fun openAndMaybeRead(query: String, read: Boolean): String {
         val context = getApplication<Application>()
-        val known = RoseApp.byAlias(query)
+        val resolved = store.aliasFor(query) ?: query
+        val known = RoseApp.byAlias(resolved)
         val title: String
         val opened: Boolean
         if (known != null) {
             title = known.title
             opened = RoseEyes.open(context, known)
         } else {
-            val found = InstalledApps.find(context, query)
-                ?: return "Не нашла приложение «$query». Скажи название как на иконке."
-            title = found.second
-            opened = RoseEyes.openPackage(context, found.first)
+            val found = InstalledApps.find(context, resolved)
+                ?: return notFound(query, resolved)
+            title = found.label
+            opened = RoseEyes.openPackage(context, found.packageName)
         }
-        if (!opened) return "Не смогла открыть $title."
+        if (!opened) return "Не смогла открыть «$title»."
         if (!read) return "Открываю $title."
         delay(1600)
         return readCurrent(title)
+    }
+
+    private fun notFound(query: String, resolved: String): String {
+        val similar = InstalledApps.suggest(getApplication(), resolved, 3)
+        return if (similar.isEmpty()) {
+            "Не нашла приложение «$query». Скажи название как на иконке. " +
+                "Могу перечислить всё: скажи «покажи приложения»."
+        } else {
+            "Не нашла «$query». Похожие: " +
+                similar.joinToString(", ") { it.label } + ". Скажи одно из них."
+        }
+    }
+
+    /** Что Rose реально видит на телефоне: ярлыки установленных приложений. */
+    private suspend fun listApps(): String = withContext(Dispatchers.IO) {
+        val labels = InstalledApps.all(getApplication())
+            .map { it.label }
+            .distinct()
+            .sortedBy { it.lowercase(Locale.ROOT) }
+        if (labels.isEmpty()) {
+            "Не вижу установленных приложений: Android не отдал список."
+        } else {
+            val head = labels.take(40).joinToString(", ")
+            val tail = if (labels.size > 40) " И ещё ${labels.size - 40}." else ""
+            "Вижу ${labels.size} приложений: $head.$tail"
+        }
     }
 
     private suspend fun readScreenAnswer(): String {
@@ -1181,5 +1286,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val KEY_DIGEST_DAY = "digest_day"
         const val IMAGE_DIR = "chat_images"
+        const val LEGACY_MMS_DIR = "voice-mms"
+
+        /** «Запомни: тикток это MargyT» / «запомни тикток = MargyT». */
+        val ALIAS_ADD = Regex(
+            "^\\s*(?:роуз[,\\s!.]*)?запомни[,:]?\\s+(?:что\\s+)?(.+?)\\s+" +
+                "(?:это|—|-|=)\\s+(.+?)\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** «Забудь тикток». */
+        val ALIAS_FORGET = Regex(
+            "^\\s*(?:роуз[,\\s!.]*)?забудь\\s+(.+?)\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }
