@@ -12,14 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: android-actions/setup-android@v3
-
-      # Тот же debug-ключ, что и на телефоне, иначе APK не встанет поверх старого.
+      # Android SDK уже стоит на ubuntu-latest; android-actions/setup-android
+      # падает на попытке поставить удалённый пакет tools.
       - name: Restore debug keystore
         env:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
