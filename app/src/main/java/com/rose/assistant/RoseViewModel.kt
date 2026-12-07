@@ -193,7 +193,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 File(app.filesDir, LEGACY_MMS_DIR).deleteRecursively()
-            }
+            }.getOrNull()
         }
     }
 

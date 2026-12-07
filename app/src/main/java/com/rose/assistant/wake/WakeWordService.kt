@@ -224,12 +224,11 @@ class WakeWordService : Service() {
         spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
-        // Варианты «Роуз», «Роузи», «Роз», «Рос»: не надо выговаривать идеально.
+        // Варианты «Роуз», «Роз», «Рос». Только токены, которые реально есть
+        // в tokens.txt: ▁RO, SE, Z, S. Иначе детектор не поднимется.
         keywords.writeText(
             "\u2581RO SE\n" +
-                "\u2581ROW SE\n" +
                 "\u2581RO Z\n" +
-                "\u2581ROW Z\n" +
                 "\u2581RO S\n",
             Charsets.UTF_8,
         )

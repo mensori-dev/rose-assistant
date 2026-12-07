@@ -74,13 +74,13 @@ class IslandService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat()
+        if (!startForegroundCompat()) return START_NOT_STICKY
         if (root == null) addOverlay()
         observe()
         return START_STICKY
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         if (manager != null && manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
@@ -108,8 +108,10 @@ class IslandService : Service() {
         }
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            return true
         } catch (t: Throwable) {
             stopSelf()
+            return false
         }
     }
 
@@ -442,7 +444,6 @@ class IslandService : Service() {
     companion object {
         private const val CHANNEL = "rose_island"
         private const val NOTIFICATION_ID = 7321
-        private const val ACTION_STOP = "com.rose.assistant.island.STOP"
 
         private val HAPPY = listOf("рад", "смеш", "класс", "супер", "ура", "люблю", "хорошо")
         private val SAD = listOf("груст", "жаль", "плохо", "не получилось", "ошиб", "не нашла")
