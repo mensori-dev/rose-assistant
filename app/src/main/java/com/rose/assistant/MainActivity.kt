@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.rose.assistant.automation.BatchScheduler
 import com.rose.assistant.inbox.RoseNotificationListener
+import com.rose.assistant.ui.IslandService
 import com.rose.assistant.ui.RoseApp
 import com.rose.assistant.ui.theme.RoseTheme
 import com.rose.assistant.wake.WakeWordService
@@ -46,9 +47,17 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             RoseTheme {
-                RoseApp(wakeTick = wakeTick)
+                RoseApp(
+                    wakeTick = wakeTick,
+                    vm = (application as RoseApplication).rose,
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        IslandService.startIfEnabled(this)
     }
 
     override fun onNewIntent(intent: Intent) {

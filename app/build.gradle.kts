@@ -14,8 +14,8 @@ android {
         applicationId = "com.rose.assistant"
         minSdk = 30
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.7.2"
+        versionCode = 16
+        versionName = "0.7.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -609,6 +609,50 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
 
+            SectionTitle("Островок и аватар")
+
+            var overlayOn by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                overlayOn = Settings.canDrawOverlays(context)
+            }
+            Text(
+                text = "Пилюля с лицом Rose поверх любых приложений: статус, её ответ и " +
+                    "поле команды. Тап по островку раскрывает ввод и микрофон, команда " +
+                    "уходит в тот же чат, приложение открывать не надо.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            )
+            SwitchLine(
+                label = "Показывать островок",
+                checked = settings.islandEnabled,
+                onChange = vm::setIslandEnabled,
+            )
+            Button(
+                onClick = {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Text(
+                    if (overlayOn) "Разрешение поверх окон есть" else "Разрешить поверх других окон",
+                )
+            }
+            Text(
+                text = "Без этого разрешения островок не покажется. После выдачи вернись " +
+                    "в Rose: он поднимется сам.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+
             SectionTitle("Код на телефоне")
 
             Text(
@@ -818,6 +862,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             readIncoming = settings.readIncoming,
                             readDigest = settings.readDigest,
                             wakeEnabled = settings.wakeEnabled,
+                            islandEnabled = settings.islandEnabled,
                             offlineAsr = settings.offlineAsr,
                             githubToken = githubToken.trim(),
                             githubRepo = githubRepo.trim(),

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.inbox.RoseNotificationListener
+import com.rose.assistant.ui.IslandService
 import com.rose.assistant.voice.OfflineSpeech
 import com.rose.assistant.voice.PiperEngine
 import com.rose.assistant.voice.PiperVoice
@@ -354,6 +356,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 voiceError = "Не скачалось. Проверь связь и попробуй ещё раз."
             }
+        }
+    }
+
+    /** Островок с лицом: включение сразу поднимает или гасит службу. */
+    fun setIslandEnabled(enabled: Boolean) {
+        settings = settings.copy(islandEnabled = enabled)
+        store.save(settings)
+        val app = getApplication<Application>()
+        if (enabled) {
+            if (Settings.canDrawOverlays(app)) IslandService.start(app)
+        } else {
+            IslandService.stop(app)
         }
     }
 

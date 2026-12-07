@@ -1,0 +1,20 @@
+{
+  "version": "1.0",
+  "last_updated": "2026-12-07T00:00:00Z",
+  "libraries": {
+    "sherpa-onnx-ru-tts": {
+      "topic": "offline Russian TTS for sherpa-onnx Kotlin/Android: Silero status, Supertonic 3 ru, piper ru_RU, 2.0.0 breaking change",
+      "tech_stack": "Kotlin, Android, sherpa-onnx 1.13.x/2.0.x",
+      "files": [
+        { "filename": "00-README.md", "topic": "summary + recommendation + sources" },
+        { "filename": "01-silero-tts-status.md", "topic": "Silero v3/v4/v5: no ONNX, no sherpa-onnx loader, CC BY-NC, speakers" },
+        { "filename": "02-supertonic-3-ru.md", "topic": "Supertonic 3 Russian: URL, 122.8 MB int8, file list, sid map, Kotlin code, sample mp3s" },
+        { "filename": "03-piper-ru-and-2.0.0-breaking-change.md", "topic": "piper ru_RU assets, sizes, ONNX metadata, espeak-ng removal in 2.0.0, 3 workarounds" },
+        { "filename": "04-kotlin-api-offline-tts.md", "topic": "OfflineTts Kotlin config/GenerationConfig/asset manager" },
+        { "filename": "05-other-russian-options.md", "topic": "MMS rus, Kokoro (no ru), non-sherpa alternatives, ranking" }
+      ],
+      "fetched": "2026-12-07",
+      "source": "GitHub API + k2-fsa docs + HF API + silero-models repo"
+    }
+  }
+}

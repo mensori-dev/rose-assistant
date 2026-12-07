@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.rose.assistant.ui.IslandService
 import com.rose.assistant.wake.WakeWordService
 import java.util.Calendar
 
@@ -72,6 +73,7 @@ class BootReceiver : BroadcastReceiver() {
             -> {
                 BatchScheduler.ensureScheduled(context)
                 WakeWordService.startIfEnabled(context)
+                IslandService.startIfEnabled(context)
             }
         }
     }
