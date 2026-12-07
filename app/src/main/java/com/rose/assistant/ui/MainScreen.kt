@@ -2,8 +2,12 @@ package com.rose.assistant.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -51,6 +55,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -61,6 +66,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +81,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -96,8 +104,11 @@ fun MainScreen(
     messages: List<UiMessage>,
     partial: String,
     banner: String?,
+    pendingImage: String?,
     onMicTap: () -> Unit,
     onSendText: (String) -> Unit,
+    onAttachImage: (Uri) -> Unit,
+    onClearImage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenWork: () -> Unit,
     onDismissBanner: () -> Unit,
@@ -108,6 +119,17 @@ fun MainScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) onMicTap() else onPermissionDenied()
+    }
+
+    val imageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) onAttachImage(uri)
+    }
+    val onPickImage: () -> Unit = {
+        imageLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
     }
 
     val onMicClick: () -> Unit = {
@@ -197,11 +219,17 @@ fun MainScreen(
             Composer(
                 draft = draft,
                 onDraftChange = { draft = it },
-                canSend = draft.isNotBlank() && status != RoseStatus.THINKING,
+                canSend = (draft.isNotBlank() || pendingImage != null) &&
+                    status != RoseStatus.THINKING,
                 status = status,
                 partial = partial,
+                pendingImage = pendingImage,
+                onAttach = onPickImage,
+                onClearImage = onClearImage,
                 onSend = {
-                    if (draft.isNotBlank() && status != RoseStatus.THINKING) {
+                    if ((draft.isNotBlank() || pendingImage != null) &&
+                        status != RoseStatus.THINKING
+                    ) {
                         onSendText(draft)
                         draft = ""
                     }
@@ -288,6 +316,9 @@ private fun Composer(
     canSend: Boolean,
     status: RoseStatus,
     partial: String,
+    pendingImage: String?,
+    onAttach: () -> Unit,
+    onClearImage: () -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit,
 ) {
@@ -297,6 +328,35 @@ private fun Composer(
             .navigationBarsPadding()
             .padding(bottom = 10.dp),
     ) {
+        if (pendingImage != null) {
+            val bitmap = remember(pendingImage) { BitmapFactory.decodeFile(pendingImage) }
+            Row(
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Приложенное фото",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Фото приложено. Спроси про него или отправь так.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onClearImage) {
+                    Text("Убрать", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = partial.isNotBlank(),
             enter = fadeIn(tween(160)) + expandVertically(tween(180)),
@@ -325,9 +385,17 @@ private fun Composer(
                 modifier = Modifier.weight(1f),
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 18.dp, end = 6.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    IconButton(onClick = onAttach) {
+                        Icon(
+                            imageVector = Icons.Filled.AttachFile,
+                            contentDescription = "Приложить фото",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraftChange,

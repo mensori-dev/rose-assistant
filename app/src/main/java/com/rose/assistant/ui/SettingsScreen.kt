@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,14 +32,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,9 +69,13 @@ import com.rose.assistant.CrashLog
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.data.ALL_MODEL_IDS
+import com.rose.assistant.data.ModelOption
+import com.rose.assistant.data.RECOMMENDED_MODELS
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.data.modelOption
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.launch
@@ -84,6 +94,8 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     var keyVisible by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var showSystemVoices by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
+    var showAllModels by remember { mutableStateOf(false) }
 
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -207,6 +219,13 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
 
+            ModelPickerRow(
+                current = model,
+                onClick = { showModels = true },
+            )
+
+            Spacer(Modifier.height(8.dp))
+
             OutlinedTextField(
                 value = model,
                 onValueChange = {
@@ -219,6 +238,61 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (showModels) {
+                AlertDialog(
+                    onDismissRequest = { showModels = false },
+                    title = { Text(if (showAllModels) "Все модели" else "Модели") },
+                    text = {
+                        Column(Modifier.heightIn(max = 460.dp)) {
+                            if (showAllModels) {
+                                LazyColumn {
+                                    items(ALL_MODEL_IDS) { id ->
+                                        val option = modelOption(id) ?: ModelOption(id, "")
+                                        ModelOptionRow(
+                                            option = option,
+                                            selected = model == id,
+                                            onSelect = {
+                                                model = id
+                                                saved = false
+                                                showModels = false
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn {
+                                    items(RECOMMENDED_MODELS) { option ->
+                                        ModelOptionRow(
+                                            option = option,
+                                            selected = model == option.id,
+                                            onSelect = {
+                                                model = option.id
+                                                saved = false
+                                                showModels = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAllModels = !showAllModels }) {
+                            Text(
+                                if (showAllModels) {
+                                    "Рекомендую"
+                                } else {
+                                    "Все (${ALL_MODEL_IDS.size})"
+                                },
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showModels = false }) { Text("Закрыть") }
+                    },
+                )
+            }
 
             SectionTitle("Характер")
 
@@ -636,6 +710,106 @@ private fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun ModelPickerRow(current: String, onClick: () -> Unit) {
+    val option = modelOption(current)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Модель",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+                Text(
+                    text = current.ifBlank { "не выбрана" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!option?.note.isNullOrBlank()) {
+                    Text(
+                        text = option?.note.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                }
+            }
+            if (option?.vision == true) VisionBadge("видит фото")
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Выбрать",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFE86A8A),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelOptionRow(option: ModelOption, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color(0xFFE86A8A),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = option.id,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (option.note.isNotBlank()) {
+                Text(
+                    text = option.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+            }
+        }
+        when {
+            option.blind -> VisionBadge("без фото")
+            option.vision -> VisionBadge("видит фото")
+        }
+    }
+}
+
+@Composable
+private fun VisionBadge(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFFE86A8A).copy(alpha = 0.14f),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFFE86A8A),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }

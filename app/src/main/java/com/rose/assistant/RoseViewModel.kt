@@ -2,6 +2,10 @@ package com.rose.assistant
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +31,7 @@ import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -34,7 +39,13 @@ import java.util.Locale
 
 enum class RoseStatus { IDLE, LISTENING, THINKING, SPEAKING }
 
-data class UiMessage(val id: Long, val fromUser: Boolean, val text: String)
+data class UiMessage(
+    val id: Long,
+    val fromUser: Boolean,
+    val text: String,
+    /** Абсолютный путь к фото в ленте, если оно есть. */
+    val image: String? = null,
+)
 
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -79,6 +90,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Причину сбоя живого голоса пишем в чат один раз за сессию. */
     private var piperFailureLogged = false
 
+    /** Абсолютный путь к приложенному фото, которое ещё не отправлено. */
+    var pendingImage by mutableStateOf<String?>(null)
+        private set
+
     private val speech = SpeechHelper(
         context = app,
         onPartial = { partial = it },
@@ -119,7 +134,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     if (digestText != null) chat.load() else existing
                 }
             }
-            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
+            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text, imagePath(it.image)) }
             val digest = digestText
             if (digest != null && settings.readDigest) {
                 speak(digest)
@@ -131,7 +146,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun reloadChat() {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { chat.load() }
-            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text) }
+            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text, imagePath(it.image)) }
         }
     }
 
@@ -330,18 +345,37 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Отправка текстом из поля ввода. */
+    /** Приложить фото из галереи или скринов. */
+    fun attachImage(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val name = withContext(Dispatchers.IO) { saveChatImage(app, uri) }
+            if (name == null) {
+                banner = "Не получилось прочитать картинку. Попробуй выбрать ещё раз."
+            } else {
+                pendingImage = imagePath(name)
+            }
+        }
+    }
+
+    fun clearImage() {
+        pendingImage = null
+    }
+
+    /** Отправка текстом из поля ввода. Фото можно приложить и без подписи. */
     fun onSendText(text: String) {
         val clean = text.trim()
-        if (clean.isBlank()) return
+        val image = pendingImage
+        if (clean.isBlank() && image == null) return
         if (status == RoseStatus.THINKING) {
             banner = "Я ещё думаю над предыдущим. Секунду."
             return
         }
         Voice.stop()
         partial = ""
-        if (handleCommand(clean)) return
-        sendToRose(clean)
+        // Если приложено фото, команды вроде «собери партию» не перехватываем.
+        if (image == null && handleCommand(clean)) return
+        sendToRose(clean, image)
     }
 
     private fun startListening() {
@@ -440,18 +474,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendToRose(text: String) {
+    private fun sendToRose(text: String, image: String? = null) {
         if (!settings.isConfigured) {
             banner = "Сначала заполни настройки: адрес API, ключ и модель."
             showSettings = true
             return
         }
+        pendingImage = null
         status = RoseStatus.THINKING
         viewModelScope.launch {
-            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = text) }
+            val userRow = withContext(Dispatchers.IO) {
+                chat.insert(
+                    fromUser = true,
+                    text = text,
+                    image = image?.let { File(it).name },
+                )
+            }
             appendMessage(userRow)
             try {
-                val reply = client.complete(settings, conversation(), sessionId = goSessionId)
+                val reply = withContext(Dispatchers.IO) {
+                    client.complete(settings, conversation(), sessionId = goSessionId)
+                }
                 val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = reply) }
                 appendMessage(roseRow)
                 speak(reply)
@@ -493,15 +536,74 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Добавляет сообщение в ленту без дублей, если его уже подтянул reloadChat. */
     private fun appendMessage(row: ChatRow) {
-        messages = messages.filterNot { it.id == row.id } + UiMessage(row.id, row.fromUser, row.text)
+        messages = messages.filterNot { it.id == row.id } +
+            UiMessage(row.id, row.fromUser, row.text, imagePath(row.image))
     }
 
-    private fun conversation(): List<ChatMessage> =
-        messages.takeLast(24).map { message ->
+    private fun conversation(): List<ChatMessage> {
+        val recent = messages.takeLast(24)
+        val lastImageId = recent.lastOrNull { it.fromUser && !it.image.isNullOrBlank() }?.id
+        return recent.map { message ->
             ChatMessage(
                 role = if (message.fromUser) "user" else "assistant",
                 content = message.text,
+                imageBase64 = if (message.id == lastImageId) imageBase64(message.image) else null,
             )
+        }
+    }
+
+    private fun imagePath(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        val dir = File(getApplication<Application>().filesDir, IMAGE_DIR)
+        return File(dir, name).absolutePath
+    }
+
+    private fun imageBase64(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        return try {
+            val file = File(path)
+            if (file.exists()) {
+                Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            CrashLog.write("image", "read failed: $t")
+            null
+        }
+    }
+
+    /** Сжимает выбранную картинку до 1024px и кладёт в filesDir/chat_images. */
+    private fun saveChatImage(context: Application, uri: Uri): String? =
+        try {
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            } ?: return null
+            val scale = minOf(1f, 1024f / maxOf(bitmap.width, bitmap.height))
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            val dir = File(context.filesDir, IMAGE_DIR).apply { mkdirs() }
+            val name = "img_${System.currentTimeMillis()}.jpg"
+            try {
+                File(dir, name).outputStream().use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+                bitmap.recycle()
+            }
+            name
+        } catch (t: Throwable) {
+            CrashLog.write("image", "attach failed: $t")
+            null
         }
 
     override fun onCleared() {
@@ -511,5 +613,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val KEY_DIGEST_DAY = "digest_day"
+        const val IMAGE_DIR = "chat_images"
     }
 }

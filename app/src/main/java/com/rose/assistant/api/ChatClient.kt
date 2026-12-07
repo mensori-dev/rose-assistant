@@ -10,7 +10,12 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class ChatMessage(val role: String, val content: String)
+data class ChatMessage(
+    val role: String,
+    val content: String,
+    /** JPEG в base64 без заголовка data:, только для последнего фото. */
+    val imageBase64: String? = null,
+)
 
 class ChatException(message: String) : Exception(message)
 
@@ -52,7 +57,33 @@ class ChatClient {
                     JSONArray().apply {
                         put(JSONObject().put("role", "system").put("content", settings.personality))
                         history.takeLast(24).forEach { message ->
-                            put(JSONObject().put("role", message.role).put("content", message.content))
+                            val image = message.imageBase64
+                            val content = if (image != null) {
+                                JSONArray().apply {
+                                    put(
+                                        JSONObject()
+                                            .put("type", "text")
+                                            .put(
+                                                "text",
+                                                message.content.ifBlank { "Что на этом фото?" },
+                                            ),
+                                    )
+                                    put(
+                                        JSONObject()
+                                            .put("type", "image_url")
+                                            .put(
+                                                "image_url",
+                                                JSONObject().put(
+                                                    "url",
+                                                    "data:image/jpeg;base64,$image",
+                                                ),
+                                            ),
+                                    )
+                                }
+                            } else {
+                                message.content
+                            }
+                            put(JSONObject().put("role", message.role).put("content", content))
                         }
                     },
                 )
@@ -66,7 +97,7 @@ class ChatClient {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
                 setRequestProperty("X-Title", "Rose")
-                setRequestProperty("User-Agent", "Rose/0.3 (personal assistant)")
+                setRequestProperty("User-Agent", "Rose/0.5 (personal assistant)")
                 if (rawUrl.contains("opencode.ai") && !sessionId.isNullOrBlank()) {
                     setRequestProperty("x-opencode-session", sessionId)
                 }
@@ -83,12 +114,25 @@ class ChatClient {
 
                 if (code !in 200..299) {
                     val snippet = text.take(300).ifBlank { "пустой ответ" }
+                    val lower = text.lowercase()
                     throw ChatException(
-                        when (code) {
-                            401, 403 -> "Ключ не подошёл ($code). Проверь его в настройках."
-                            404 -> "Адрес или модель не найдены (404). Проверь URL и название модели."
-                            429 -> "Слишком много запросов (429). Подожди немного и повтори."
-                            in 500..599 -> "Сервер ответил ошибкой $code. Попробуй ещё раз."
+                        when {
+                            lower.contains("does not support image") ||
+                                (lower.contains("image") && lower.contains("support")) ->
+                                "Эта модель не видит картинки. Выбери в настройках модель с пометкой «видит фото»."
+
+                            code == 401 || code == 403 ->
+                                "Ключ не подошёл ($code). Проверь его в настройках."
+
+                            code == 404 ->
+                                "Адрес или модель не найдены (404). Проверь URL и название модели."
+
+                            code == 429 ->
+                                "Слишком много запросов (429). Подожди немного и повтори."
+
+                            code in 500..599 ->
+                                "Сервер ответил ошибкой $code. Попробуй ещё раз."
+
                             else -> "Ошибка $code: $snippet"
                         },
                     )

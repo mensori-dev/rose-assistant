@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 2) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 3) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -13,6 +13,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 2) {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 from_user INTEGER NOT NULL,
                 text TEXT NOT NULL,
+                image TEXT,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent(),
@@ -102,5 +103,8 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 2) {
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createChatTable(db)
+        if (oldVersion == 2) {
+            db.execSQL("ALTER TABLE chat_messages ADD COLUMN image TEXT")
+        }
     }
 }

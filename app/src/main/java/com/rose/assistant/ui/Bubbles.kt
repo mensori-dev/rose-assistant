@@ -1,17 +1,22 @@
 package com.rose.assistant.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -21,11 +26,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.UiMessage
 import com.rose.assistant.ui.theme.RoseBlood
@@ -66,11 +74,31 @@ fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
                 .then(backgroundModifier)
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
-            Text(
-                text = message.text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (fromUser) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurface,
-            )
+            Column {
+                message.image?.let { path ->
+                    val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Фото",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .widthIn(max = 240.dp)
+                                .clip(RoundedCornerShape(14.dp)),
+                        )
+                        if (message.text.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                }
+                if (message.text.isNotBlank()) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (fromUser) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
         }
     }
 }
