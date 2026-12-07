@@ -114,7 +114,22 @@ object VoiceFiles {
             }
             connection.disconnect()
             onProgress(1f)
-            unzip(temp, targetDir)
+            // Распаковываем рядом, а старый голос трогаем только после успеха.
+            val staging = File(targetDir.parentFile, targetDir.name + ".new")
+            if (!unzip(temp, staging)) {
+                staging.deleteRecursively()
+                return false
+            }
+            if (targetDir.exists() && !targetDir.deleteRecursively()) {
+                staging.deleteRecursively()
+                return false
+            }
+            if (!staging.renameTo(targetDir)) {
+                runCatching { staging.copyRecursively(targetDir, overwrite = true) }
+                staging.deleteRecursively()
+                if (!targetDir.exists()) return false
+            }
+            true
         } catch (e: Exception) {
             false
         } finally {

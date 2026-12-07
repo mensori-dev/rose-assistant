@@ -156,7 +156,11 @@ class WakeWordService : Service() {
         }
         running = true
         worker = scope.launch {
-            val spotter = ensureSpotter() ?: return@launch
+            val spotter = ensureSpotter()
+            if (spotter == null) {
+                running = false
+                return@launch
+            }
             val minBuffer = AudioRecord.getMinBufferSize(
                 16000,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -224,14 +228,22 @@ class WakeWordService : Service() {
         spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
-        // Варианты «Роуз», «Роз», «Рос». Только токены, которые реально есть
-        // в tokens.txt: ▁RO, SE, Z, S. Иначе детектор не поднимется.
-        keywords.writeText(
-            "\u2581RO SE\n" +
-                "\u2581RO Z\n" +
-                "\u2581RO S\n",
-            Charsets.UTF_8,
-        )
+        // Варианты «Роуз», «Роз», «Рос». Проверяем, что каждый токен реально
+        // есть в tokens.txt: иначе нативная часть молча выбросит слово.
+        val candidates = listOf("\u2581RO SE", "\u2581RO Z", "\u2581RO S")
+        val known = runCatching {
+            File(modelDir, "tokens.txt").readLines(Charsets.UTF_8)
+                .mapNotNull { line -> line.substringBefore(' ').takeIf { it.isNotBlank() } }
+                .toSet()
+        }.getOrDefault(emptySet())
+        val accepted = candidates.filter { line -> line.split(' ').all { it in known } }
+        if (accepted.isEmpty()) {
+            CrashLog.write("wake", "нет валидных ключевых слов в tokens.txt")
+            stopSelf()
+            return null
+        }
+        keywords.writeText(accepted.joinToString("\n") + "\n", Charsets.UTF_8)
+        CrashLog.write("wake", "keywords: ${accepted.joinToString(" | ")}")
 
         val config = KeywordSpotterConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
@@ -246,8 +258,8 @@ class WakeWordService : Service() {
                 modelType = "zipformer2",
             ),
             keywordsFile = keywords.absolutePath,
-            keywordsScore = 1.0f,
-            keywordsThreshold = 0.10f,
+            keywordsScore = 1.5f,
+            keywordsThreshold = 0.20f,
             numTrailingBlanks = 1,
         )
 

@@ -20,6 +20,7 @@ import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.api.GitHubClient
 import com.rose.assistant.automation.ApkInstaller
 import com.rose.assistant.automation.BatchService
+import com.rose.assistant.automation.DangerousActions
 import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.RoseApp
 import com.rose.assistant.automation.RoseEyes
@@ -127,6 +128,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Действие, которое ждёт «да»: сейчас это отправка сообщения. */
     private var pendingSend: (suspend () -> String)? = null
+    private var pendingSendAt = 0L
+    private var pendingSendPackage: String? = null
 
     /** Текущая команда глаз/рук и текущий ответ модели: их можно остановить. */
     private var eyesJob: Job? = null
@@ -148,6 +151,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var offlineActive = false
     private var offlineEngine: OfflineSpeech? = null
 
+    /** Речь из островка уходит сразу в команду, а не в скрытое поле ввода. */
+    @Volatile private var directDictation = false
+
     private fun offline(): OfflineSpeech = offlineEngine ?: OfflineSpeech(
         context = getApplication(),
         onPartial = { partial = it },
@@ -164,11 +170,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun appendDictation(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (directDictation) {
+            directDictation = false
+            partial = ""
+            onSendText(clean)
+            return
+        }
         draft = if (draft.isBlank()) clean else draft.trimEnd() + " " + clean
         partial = ""
     }
 
     private fun finishDictation() {
+        directDictation = false
         WakeWordService.resumeMic(getApplication())
         partial = ""
         level = 0f
@@ -176,6 +189,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun dictationError(message: String) {
+        directDictation = false
         WakeWordService.resumeMic(getApplication())
         banner = message
         partial = ""
@@ -415,7 +429,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         store.save(settings)
         val app = getApplication<Application>()
         if (enabled) {
-            if (Settings.canDrawOverlays(app)) IslandService.start(app)
+            if (Settings.canDrawOverlays(app)) {
+                IslandService.start(app)
+            } else {
+                runCatching {
+                    app.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${app.packageName}"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
         } else {
             IslandService.stop(app)
         }
@@ -510,6 +535,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Микрофон островка: распознанное сразу отправляется командой. */
+    fun onIslandMic() {
+        directDictation = true
+        onMicTap()
+    }
+
     /** Приложить фото из галереи или скринов. */
     fun attachImage(uri: Uri) {
         viewModelScope.launch {
@@ -541,6 +572,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             banner = "Я ещё думаю над предыдущим. Секунду."
             return
         }
+        status = RoseStatus.THINKING
         Voice.stop()
         partial = ""
         // Если приложено фото, команды вроде «собери партию» не перехватываем.
@@ -593,10 +625,26 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         // Подтверждение опасного шага: «отправь» → «да»/«нет».
         pendingSend?.let { action ->
+            val pending = action
+            val askedAt = pendingSendAt
+            val askedPackage = pendingSendPackage
             pendingSend = null
+            pendingSendAt = 0L
+            pendingSendPackage = null
             when {
                 body == "да" || body == "подтверждаю" || body == "отправляй" -> {
-                    eyesAction(raw) { action() }
+                    eyesAction(raw) {
+                        if (System.currentTimeMillis() - askedAt > 60_000) {
+                            "Подтверждение устарело. Открой нужный экран и скажи «отправь» ещё раз."
+                        } else {
+                            val current = RoseEyes.currentPackage()
+                            if (askedPackage != null && current != null && current != askedPackage) {
+                                "Экран уже другой. Открой нужный чат и скажи «отправь» снова."
+                            } else {
+                                pending()
+                            }
+                        }
+                    }
                     return true
                 }
 
@@ -718,7 +766,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             body.startsWith("код ") || body.startsWith("код:") ||
-                body.startsWith("задача ") || body.startsWith("сделай в коде ") -> {
+                (body.startsWith("задача ") && !body.startsWith("задача на телефоне")) ||
+                body.startsWith("сделай в коде ") -> {
                 val task = when {
                     body.startsWith("код:") -> raw.trim().substringAfter("код:").trim()
                     body.startsWith("код ") -> raw.trim().substringAfter("код ").trim()
@@ -785,8 +834,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            // «Открой X и сделай что-то сложное»: отдаём агенту, а не теряем вторую половину.
-            openRequest != null && splitChain(body).size > 1 -> {
+            // «Открой X и сделай что-то сложное» или «пролистай и нажми»:
+            // вторую половину не теряем, отдаём агенту.
+            splitChain(body).size > 1 -> {
                 runPhoneAgent(raw, body)
                 true
             }
@@ -798,7 +848,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
             body.startsWith("нажми ") -> {
                 val target = body.removePrefix("нажми ").trim().removePrefix("на ").trim()
-                eyesAction(raw) { RoseEyes.tap(target) }
+                if (DangerousActions.isDangerous(target)) {
+                    askConfirm(
+                        raw,
+                        { RoseEyes.tap(target) },
+                        "Нажать «$target»? Скажи «да» или «нет».",
+                    )
+                } else {
+                    eyesAction(raw) { RoseEyes.tap(target) }
+                }
                 true
             }
 
@@ -815,8 +873,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             body == "отправь" || body == "отправь сообщение" -> {
-                pendingSend = { RoseEyes.send() }
-                answer("Отправить? Скажи «да» или «нет».")
+                askConfirm(
+                    raw,
+                    { RoseEyes.send() },
+                    "Отправить? Скажи «да» или «нет».",
+                )
                 true
             }
 
@@ -914,6 +975,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         eyesAction(raw, requireEyes = read) { openAndMaybeRead(query, read) }
     }
 
+    /** Запрос подтверждения на опасное действие с привязкой ко времени и экрану. */
+    private fun askConfirm(raw: String, action: suspend () -> String, question: String) {
+        pendingSend = action
+        pendingSendAt = System.currentTimeMillis()
+        pendingSendPackage = null
+        viewModelScope.launch { pendingSendPackage = RoseEyes.currentPackage() }
+        answerTo(raw, question)
+    }
+
     /** Короткий честный ответ про возможности: модель сюда не допускается. */
     private fun capabilitiesAnswer(): String =
         "Умею открывать любое приложение на телефоне, читать экран, нажимать по тексту, " +
@@ -929,7 +999,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             .replace(Regex("(?m)^#{1,6}\\s*"), "")
             .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
             .replace("*", "")
-            .replace("_", " ")
         clean = clean.replace(Regex("\\n{3,}"), "\n\n").trim()
         return clean
     }
@@ -938,7 +1007,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun cleanReply(text: String): String {
         val clean = stripMarkdown(text)
         val lower = clean.lowercase(Locale.ROOT)
-        return if (DENIALS.any { lower.contains(it) }) capabilitiesAnswer() else clean
+        return if (clean.length < 400 && DENIALS.any { lower.contains(it) }) {
+            capabilitiesAnswer()
+        } else {
+            clean
+        }
     }
 
     private data class ChainStep(
@@ -1058,7 +1131,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         )
         for (trigger in triggers) {
             if (body.startsWith(trigger)) {
-                return body.removePrefix(trigger).trim().trimStart(':').trim()
+                val task = body.removePrefix(trigger).trim().trimStart(':').trim()
+                if (trigger.startsWith("автопилот") || trigger.startsWith("агент")) {
+                    if (task.lowercase(Locale.ROOT) in AUTOPILOT_EMPTY) return null
+                }
+                return task
             }
         }
         return null
@@ -1073,14 +1150,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             appendMessage(userRow)
             status = RoseStatus.THINKING
             val text = runCatching {
-                RoseAgent(app, settings, client).run(task) { step -> banner = step }
+                RoseAgent(app, settings, client, goSessionId).run(task) { step -> banner = step }
             }.getOrElse { error ->
                 if (error is CancellationException) throw error
                 CrashLog.write("agent", "телефон: $error")
                 "Не получилось: ${error.message ?: error.javaClass.simpleName}."
             }
             banner = null
-            val clean = cleanReply(text)
+            val clean = stripMarkdown(text)
             val roseRow = withContext(Dispatchers.IO) {
                 chat.insert(fromUser = false, text = clean)
             }
@@ -1101,6 +1178,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         replyJob?.cancel()
         replyJob = null
         pendingSend = null
+        pendingSendAt = 0L
+        pendingSendPackage = null
+        directDictation = false
         Voice.stop()
         partial = ""
         status = RoseStatus.IDLE
@@ -1434,6 +1514,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         if (!settings.isConfigured) {
             banner = "Сначала заполни настройки: адрес API, ключ и модель."
             showSettings = true
+            status = RoseStatus.IDLE
             return
         }
         pendingImage = null
@@ -1593,10 +1674,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Фразы, которыми модель отказывается от собственных рук. */
         val DENIALS = listOf(
-            "не умею лазить", "не умею открывать", "не залезаю", "только этот чат",
+            "не умею лазить", "не умею открывать", "не залезаю",
             "не имею доступа к приложениям", "не могу открывать прилож",
-            "у меня нет доступа к экрану", "не могу лазить по прилож",
-            "я не вижу экран", "не вижу экрана", "не имею доступа к экрану",
+            "не могу лазить по прилож",
         )
+
+        val AUTOPILOT_EMPTY = setOf("", "включись", "включи", "старт", "поехали", "давай")
     }
 }

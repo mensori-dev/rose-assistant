@@ -3,6 +3,7 @@ package com.rose.assistant.agent
 import android.content.Context
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.automation.DangerousActions
 import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.RoseApp
 import com.rose.assistant.automation.RoseEyes
@@ -23,6 +24,7 @@ class RoseAgent(
     private val context: Context,
     private val settings: RoseSettings,
     private val client: ChatClient,
+    private val sessionId: String? = null,
 ) {
 
     data class Action(
@@ -41,6 +43,7 @@ class RoseAgent(
         val agentSettings = settings.copy(personality = PROMPT)
         val history = mutableListOf<ChatMessage>()
         history += ChatMessage(role = "user", content = "Задача: $task")
+        var emptyWaits = 0
 
         repeat(MAX_STEPS) { step ->
             val screen = RoseEyes.read()
@@ -50,20 +53,31 @@ class RoseAgent(
                 .distinct()
                 .take(80)
             if (lines.isEmpty()) {
+                emptyWaits++
+                if (emptyWaits > 3) {
+                    return "Экран не читается: приложение не отдаёт текст. Проверь доступность."
+                }
                 onProgress("Жду, пока экран прогрузится…")
                 delay(1400)
                 return@repeat
             }
+            emptyWaits = 0
             onProgress("Смотрю экран, шаг ${step + 1} из $MAX_STEPS…")
-            val snapshot = lines.joinToString("\n").take(3000)
-            history += ChatMessage(
+            val full = lines.joinToString("\n")
+            val snapshot = if (full.length > 3000) {
+                full.take(1200) + "\n…\n" + full.takeLast(1800)
+            } else {
+                full
+            }
+            val stepPrompt = ChatMessage(
                 role = "user",
                 content = "Экран (${screen?.packageName.orEmpty()}):\n$snapshot\n\n" +
                     "Верни ровно один JSON.",
             )
             val reply = client.complete(
                 settings = agentSettings,
-                history = history,
+                history = history + stepPrompt,
+                sessionId = sessionId,
                 capabilities = null,
             )
             history += ChatMessage(role = "assistant", content = reply)
@@ -82,7 +96,9 @@ class RoseAgent(
                 "ask" -> return action.message.ifBlank { "Нужно уточнение." }
                 else -> {
                     onProgress(progressText(action))
-                    val result = runCatching { execute(action) }.getOrElse { error ->
+                    val result = runCatching {
+                        execute(action, screen?.packageName.orEmpty())
+                    }.getOrElse { error ->
                         "Ошибка: ${error.message ?: error.javaClass.simpleName}"
                     }
                     if (result.startsWith(DANGER_PREFIX)) {
@@ -96,19 +112,28 @@ class RoseAgent(
         return "Остановилась после $MAX_STEPS шагов. Проверь экран: что успела, то сделала."
     }
 
-    private suspend fun execute(action: Action): String = when (action.action) {
+    private suspend fun execute(action: Action, packageName: String): String = when (action.action) {
         "tap" -> {
             val text = action.text.trim()
             when {
                 text.isBlank() -> "Не указан текст для нажатия."
-                isDangerous(text) -> "$DANGER_PREFIX На экране «$text». Нажми сам или скажи " +
-                    "«нажми $text», и я спрошу подтверждение."
+                DangerousActions.isDangerousPackage(packageName) ->
+                    "$DANGER_PREFIX Это банк или платёжное приложение. Сама не нажимаю: " +
+                        "сделай это сам."
+                DangerousActions.isDangerous(text) ->
+                    "$DANGER_PREFIX На экране «$text». Нажми сам или скажи " +
+                        "«нажми $text», и я спрошу подтверждение."
                 else -> RoseEyes.tap(text)
             }
         }
 
         "type" -> {
-            if (action.text.isBlank()) "Не указан текст." else RoseEyes.type(action.text)
+            when {
+                action.text.isBlank() -> "Не указан текст."
+                DangerousActions.isDangerousPackage(packageName) ->
+                    "$DANGER_PREFIX В банке или платёжном приложении я не печатаю. Сделай сам."
+                else -> RoseEyes.type(action.text)
+            }
         }
 
         "scroll" -> {
@@ -154,23 +179,31 @@ class RoseAgent(
 
     private fun parse(raw: String): Action? {
         val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
+        val end = raw.indexOf('}', start)
         if (start < 0 || end <= start) return null
         val json = runCatching { JSONObject(raw.substring(start, end + 1)) }.getOrNull()
             ?: return null
-        val action = json.optString("action").trim().lowercase(Locale.ROOT)
+        val action = str(json, "action").trim().lowercase(Locale.ROOT)
         if (action.isBlank()) return null
+        val count = when (val rawCount = json.opt("count")) {
+            is Number -> rawCount.toInt()
+            is String -> rawCount.toIntOrNull() ?: 1
+            else -> 1
+        }
         return Action(
             action = action,
-            text = json.optString("text"),
-            app = json.optString("app"),
-            direction = json.optString("direction", "down"),
-            count = json.optInt("count", 1),
-            message = json.optString("answer")
-                .ifBlank { json.optString("question") }
-                .ifBlank { json.optString("message") },
+            text = str(json, "text"),
+            app = str(json, "app"),
+            direction = str(json, "direction").ifBlank { "down" },
+            count = count,
+            message = str(json, "answer")
+                .ifBlank { str(json, "question") }
+                .ifBlank { str(json, "message") },
         )
     }
+
+    private fun str(json: JSONObject, key: String): String =
+        if (json.isNull(key)) "" else json.optString(key).let { if (it == "null") "" else it }
 
     private fun progressText(action: Action): String = when (action.action) {
         "tap" -> "Нажимаю «${action.text}»…"
@@ -182,19 +215,9 @@ class RoseAgent(
         else -> "Делаю ${action.action}…"
     }
 
-    private fun isDangerous(text: String): Boolean {
-        val value = text.lowercase(Locale.ROOT)
-        return DANGEROUS.any { value.contains(it) }
-    }
-
     private companion object {
         const val MAX_STEPS = 10
         const val DANGER_PREFIX = "СТОП: "
-
-        val DANGEROUS = listOf(
-            "отправить", "отправь", "send", "оплатить", "оплата", "купить",
-            "удалить", "delete", "позвонить", "call", "pay", "buy", "перевести",
-        )
 
         val PROMPT = """
             Ты Rose, исполнитель действий на Android-телефоне. У тебя есть служба

@@ -18,7 +18,7 @@ data class RoseSettings(
     val readDigest: Boolean = false,
     val wakeEnabled: Boolean = false,
     /** Островок с лицом поверх других приложений. */
-    val islandEnabled: Boolean = true,
+    val islandEnabled: Boolean = false,
     /** Своё распознавание речи на телефоне: без Google и его писков. */
     val offlineAsr: Boolean = true,
     /** GitHub для вайбкодинга с телефона: токен, репозиторий, ветка. */
@@ -73,7 +73,6 @@ class SettingsStore(context: Context) {
         context.getSharedPreferences("rose", Context.MODE_PRIVATE)
 
     fun load(): RoseSettings {
-        forceSystemVoiceOnce()
         // MMS убрали из сборки: если он был выбран, тихо переводим на системный.
         val storedMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM
         val voiceMode = if (storedMode == LEGACY_VOICE_MMS) {
@@ -94,7 +93,7 @@ class SettingsStore(context: Context) {
             readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
-            islandEnabled = prefs.getBoolean(KEY_ISLAND, true),
+            islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
             offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
             githubToken = prefs.getString(KEY_GH_TOKEN, "") ?: "",
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
@@ -137,19 +136,6 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_APP_ALIASES, raw).apply()
     }
 
-    /**
-     * 07.12: первый синтез живого голоса роняет процесс (нативный краш
-     * sherpa-onnx 2.0.3). До починки один раз переводим всё на системный
-     * голос, чтобы Rose не убивала приложение каждым ответом.
-     */
-    private fun forceSystemVoiceOnce() {
-        if (prefs.getBoolean(KEY_VOICE_SYSTEM_FORCED, false)) return
-        prefs.edit()
-            .putString(KEY_VOICE_MODE, VOICE_SYSTEM)
-            .putBoolean(KEY_VOICE_SYSTEM_FORCED, true)
-            .apply()
-    }
-
     fun save(settings: RoseSettings) {
         prefs.edit()
             .putString(KEY_API_URL, settings.apiUrl)
@@ -189,7 +175,6 @@ class SettingsStore(context: Context) {
         const val KEY_GH_REPO = "github_repo"
         const val KEY_GH_BRANCH = "github_branch"
         const val KEY_APP_ALIASES = "app_aliases"
-        const val KEY_VOICE_SYSTEM_FORCED = "voice_system_forced"
         const val LEGACY_VOICE_MMS = "mms"
     }
 }

@@ -895,7 +895,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             Button(
                 onClick = {
                     onSave(
-                        RoseSettings(
+                        settings.copy(
                             apiUrl = apiUrl,
                             apiKey = apiKey,
                             model = model,
@@ -903,12 +903,6 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             voiceName = voiceName,
                             speechRate = speechRate,
                             speechPitch = speechPitch,
-                            voiceMode = settings.voiceMode,
-                            readIncoming = settings.readIncoming,
-                            readDigest = settings.readDigest,
-                            wakeEnabled = settings.wakeEnabled,
-                            islandEnabled = settings.islandEnabled,
-                            offlineAsr = settings.offlineAsr,
                             githubToken = githubToken.trim(),
                             githubRepo = githubRepo.trim(),
                             githubBranch = githubBranch.trim().ifBlank { "main" },

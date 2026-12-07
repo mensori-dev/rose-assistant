@@ -153,15 +153,24 @@ object PiperEngine {
         var error: String? = null
         try {
             val generated = when (voice) {
-                PiperVoice.SUPERTONIC -> engine.generateWithConfig(
-                    text = clean(text),
-                    config = GenerationConfig(
-                        speed = rate,
-                        sid = SUPERTONIC_SID,
-                        numSteps = 8,
-                        extra = mapOf("lang" to "ru"),
-                    ),
-                )
+                PiperVoice.SUPERTONIC -> {
+                    val speakers = engine.numSpeakers()
+                    val sid = if (speakers > 0) {
+                        SUPERTONIC_SID.coerceIn(0, speakers - 1)
+                    } else {
+                        0
+                    }
+                    CrashLog.write("piper", "supertonic speakers=$speakers, sid=$sid")
+                    engine.generateWithConfig(
+                        text = clean(text),
+                        config = GenerationConfig(
+                            speed = rate,
+                            sid = sid,
+                            numSteps = 8,
+                            extra = mapOf("lang" to "ru"),
+                        ),
+                    )
+                }
 
                 PiperVoice.IRINA -> {
                     val codepoints = phonemize(context, engine, text)
@@ -183,6 +192,9 @@ object PiperEngine {
                 }
             }
             val samples = generated?.samples ?: FloatArray(0)
+            if (samples.isEmpty() && !stopRequested && error == null) {
+                error = "синтез вернул тишину"
+            }
             CrashLog.write(
                 "piper",
                 "${voice.title}: samples=${samples.size}, sr=${generated?.sampleRate ?: 0}",

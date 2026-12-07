@@ -133,6 +133,11 @@ object RoseEyes {
         return runCatching { context.startActivity(intent) }.isSuccess
     }
 
+    /** Пакет приложения, которое сейчас на экране. */
+    suspend fun currentPackage(): String? = onMain {
+        connected?.rootInActiveWindow?.packageName?.toString()
+    }
+
     /** Читает то, что сейчас на экране, сверху вниз. */
     suspend fun read(): ScreenSnapshot? = onMain {
         val service = connected ?: return@onMain null

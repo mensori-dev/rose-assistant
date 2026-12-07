@@ -64,6 +64,7 @@ class IslandService : Service() {
     private var expanded = false
     private var lastNotification = ""
     private var lastState: UiState? = null
+    @Volatile private var inForeground = false
 
     private val rose: RoseViewModel
         get() = (application as RoseApplication).rose
@@ -81,6 +82,7 @@ class IslandService : Service() {
     }
 
     private fun startForegroundCompat(): Boolean {
+        if (inForeground) return true
         val manager = getSystemService(NotificationManager::class.java)
         if (manager != null && manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
@@ -108,6 +110,7 @@ class IslandService : Service() {
         }
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            inForeground = true
             return true
         } catch (t: Throwable) {
             stopSelf()
@@ -286,7 +289,7 @@ class IslandService : Service() {
 
     private fun startListening() {
         setExpanded(false)
-        rose.onMicTap()
+        rose.onIslandMic()
     }
 
     private fun send(text: String) {
@@ -422,6 +425,7 @@ class IslandService : Service() {
     ).roundToInt()
 
     override fun onDestroy() {
+        inForeground = false
         observer?.cancel()
         scope.cancel()
         root?.let { view ->
