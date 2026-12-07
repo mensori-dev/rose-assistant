@@ -93,6 +93,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var voiceError by mutableStateOf<String?>(null)
+
+    /** 0..1 пока качается новый голос Supertonic. */
+    var supertonicProgress by mutableStateOf<Float?>(null)
+
+    var supertonicError by mutableStateOf<String?>(null)
         private set
 
     /** 0..1 пока качается модель слова «Роуз». */
@@ -310,6 +315,50 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun useSystemVoice() {
         settings = settings.copy(voiceMode = VOICE_SYSTEM)
         store.save(settings)
+    }
+
+    fun useSupertonicVoice() {
+        if (!VoiceFiles.supertonicInstalled(getApplication())) {
+            downloadSupertonicVoice()
+            return
+        }
+        settings = settings.copy(voiceMode = VoiceFiles.VOICE_SUPERTONIC)
+        store.save(settings)
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                PiperEngine.ensureLoaded(getApplication(), PiperVoice.SUPERTONIC)
+            }
+            if (error != null) supertonicError = "Голос Supertonic не завёлся: $error"
+        }
+    }
+
+    fun downloadSupertonicVoice() {
+        if (supertonicProgress != null) return
+        supertonicError = null
+        supertonicProgress = 0f
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                VoiceFiles.download(
+                    context = app,
+                    urlString = VoiceFiles.SUPERTONIC_URL,
+                    targetDir = VoiceFiles.supertonicDir(app),
+                ) { progress -> supertonicProgress = progress }
+            }
+            supertonicProgress = null
+            if (ok) {
+                settings = settings.copy(voiceMode = VoiceFiles.VOICE_SUPERTONIC)
+                store.save(settings)
+                val loadError = withContext(Dispatchers.IO) {
+                    PiperEngine.ensureLoaded(app, PiperVoice.SUPERTONIC)
+                }
+                if (loadError != null) {
+                    supertonicError = "Скачалось, но движок не поднялся: $loadError"
+                }
+            } else {
+                supertonicError = "Не скачалось. Проверь связь и попробуй ещё раз."
+            }
+        }
     }
 
     fun previewVoice(draft: RoseSettings) {

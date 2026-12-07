@@ -113,6 +113,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val voices = rememberRuVoices()
     val context = LocalContext.current
     val piperReady = VoiceFiles.piperInstalled(context)
+    val supertonicReady = VoiceFiles.supertonicInstalled(context)
     val kwsReady = VoiceFiles.kwsInstalled(context)
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
@@ -329,6 +330,49 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             } else {
                 VoiceRow(
+                    label = if (supertonicReady) {
+                        "Rose, голос Supertonic"
+                    } else {
+                        "Supertonic, не скачан"
+                    },
+                    selected = settings.voiceMode == VoiceFiles.VOICE_SUPERTONIC,
+                    onSelect = {
+                        if (supertonicReady) vm.useSupertonicVoice() else vm.downloadSupertonicVoice()
+                    },
+                )
+                if (!supertonicReady) {
+                    val progress = vm.supertonicProgress
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (progress != null) {
+                                "Скачиваю Supertonic: ${(progress * 100).toInt()}%"
+                            } else {
+                                "Новый русский голос, около 118 МБ. Живее Ирины."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (progress == null) {
+                            TextButton(onClick = vm::downloadSupertonicVoice) { Text("Скачать") }
+                        }
+                    }
+                    vm.supertonicError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+
+                VoiceRow(
                     label = if (piperReady) "Rose, живой голос (Ирина)" else "Ирина, не скачана",
                     selected = settings.voiceMode == VOICE_PIPER,
                     onSelect = {
@@ -485,6 +529,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 Text(
                     when (settings.voiceMode) {
                         VOICE_PIPER -> "Послушать Ирину"
+                        VoiceFiles.VOICE_SUPERTONIC -> "Послушать Supertonic"
                         else -> "Послушать системный голос"
                     },
                 )

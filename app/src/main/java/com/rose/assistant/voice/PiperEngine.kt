@@ -9,6 +9,9 @@ import com.github.csukuangfj.piper.phonemize.piperPhonemizeInitialize
 import com.github.csukuangfj.piper.phonemize.piperPhonemizeText
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
 import com.rose.assistant.CrashLog
 import java.io.File
@@ -16,10 +19,12 @@ import java.io.File
 /** Офлайн-голоса, которые Rose умеет держать на телефоне. */
 enum class PiperVoice(val dirName: String, val modelFile: String, val title: String) {
     IRINA(VoiceFiles.PIPER_DIR, VoiceFiles.PIPER_MODEL, "Ирина"),
+    SUPERTONIC(VoiceFiles.SUPERTONIC_DIR, "tts.json", "Supertonic"),
     ;
 
     companion object {
-        fun of(@Suppress("UNUSED_PARAMETER") mode: String): PiperVoice = IRINA
+        fun of(mode: String): PiperVoice =
+            if (mode == VoiceFiles.VOICE_SUPERTONIC) SUPERTONIC else IRINA
     }
 }
 
@@ -42,6 +47,9 @@ object PiperEngine {
      */
     const val TEMPORARILY_DISABLED = false
 
+    /** Женские голоса Supertonic это sid 0..4; берём третий. */
+    private const val SUPERTONIC_SID = 3
+
     private val engines = HashMap<PiperVoice, OfflineTts>()
 
     @Volatile private var phonemizerReady = false
@@ -52,8 +60,12 @@ object PiperEngine {
         File(context.filesDir, voice.dirName)
 
     fun isInstalled(context: Context, voice: PiperVoice = PiperVoice.IRINA): Boolean =
-        File(modelDir(context, voice), voice.modelFile).exists() &&
-            File(modelDir(context, voice), "tokens.txt").exists()
+        when (voice) {
+            PiperVoice.SUPERTONIC -> VoiceFiles.supertonicInstalled(context)
+            PiperVoice.IRINA ->
+                File(modelDir(context, voice), voice.modelFile).exists() &&
+                    File(modelDir(context, voice), "tokens.txt").exists()
+        }
 
     /** null если движок готов, иначе человеческая причина. */
     @Synchronized
@@ -62,23 +74,46 @@ object PiperEngine {
         if (!isInstalled(context, voice)) return "голос не скачан"
         return try {
             val dir = modelDir(context, voice).absolutePath
-            val engine = run {
-                if (!phonemizerReady) {
-                    CrashLog.write("piper", "init phonemizer")
-                    val code = piperPhonemizeInitialize(context.applicationContext)
-                    // espeak при успехе возвращает частоту дискретизации (22050),
-                    // ошибка это только отрицательное значение.
-                    if (code < 0) return "фонемизатор не поднялся, код $code"
-                    phonemizerReady = true
+            val engine = when (voice) {
+                PiperVoice.SUPERTONIC -> {
+                    CrashLog.write("piper", "init model supertonic")
+                    OfflineTts(
+                        config = OfflineTtsConfig(
+                            model = OfflineTtsModelConfig(
+                                supertonic = OfflineTtsSupertonicModelConfig(
+                                    durationPredictor = "$dir/duration_predictor.int8.onnx",
+                                    textEncoder = "$dir/text_encoder.int8.onnx",
+                                    vectorEstimator = "$dir/vector_estimator.int8.onnx",
+                                    vocoder = "$dir/vocoder.int8.onnx",
+                                    ttsJson = "$dir/tts.json",
+                                    unicodeIndexer = "$dir/unicode_indexer.bin",
+                                    voiceStyle = "$dir/voice.bin",
+                                ),
+                                numThreads = 2,
+                            ),
+                            maxNumSentences = 1,
+                        ),
+                    )
                 }
-                CrashLog.write("piper", "init model irina")
-                OfflineTts(
-                    config = getOfflineTtsConfig(
-                        modelDir = dir,
-                        modelName = voice.modelFile,
-                        numThreads = 2,
-                    ),
-                )
+
+                PiperVoice.IRINA -> {
+                    if (!phonemizerReady) {
+                        CrashLog.write("piper", "init phonemizer")
+                        val code = piperPhonemizeInitialize(context.applicationContext)
+                        // espeak при успехе возвращает частоту дискретизации (22050),
+                        // ошибка это только отрицательное значение.
+                        if (code < 0) return "фонемизатор не поднялся, код $code"
+                        phonemizerReady = true
+                    }
+                    CrashLog.write("piper", "init model irina")
+                    OfflineTts(
+                        config = getOfflineTtsConfig(
+                            modelDir = dir,
+                            modelName = voice.modelFile,
+                            numThreads = 2,
+                        ),
+                    )
+                }
             }
             engines[voice] = engine
             CrashLog.write("piper", "model ${voice.title} ready, sr=${engine.sampleRate()}")
@@ -117,21 +152,35 @@ object PiperEngine {
         var track: AudioTrack? = null
         var error: String? = null
         try {
-            val codepoints = phonemize(context, engine, text)
-            val generated = if (codepoints == null || codepoints.isEmpty()) {
-                error = "не из чего синтезировать"
-                null
-            } else {
-                // Синтез одним куском, без колбэка JNI: колбэк ищется
-                // рефлексией по сигнатуре, а лямбда Kotlin может не
-                // совпасть (тот самый вылет).
-                engine.generateWithConfig(
-                    text = "",
+            val generated = when (voice) {
+                PiperVoice.SUPERTONIC -> engine.generateWithConfig(
+                    text = clean(text),
                     config = GenerationConfig(
                         speed = rate,
-                        phonemeCodepoints = codepoints,
+                        sid = SUPERTONIC_SID,
+                        numSteps = 8,
+                        extra = mapOf("lang" to "ru"),
                     ),
                 )
+
+                PiperVoice.IRINA -> {
+                    val codepoints = phonemize(context, engine, text)
+                    if (codepoints == null || codepoints.isEmpty()) {
+                        error = "не из чего синтезировать"
+                        null
+                    } else {
+                        // Синтез одним куском, без колбэка JNI: колбэк ищется
+                        // рефлексией по сигнатуре, а лямбда Kotlin может не
+                        // совпасть (тот самый вылет).
+                        engine.generateWithConfig(
+                            text = "",
+                            config = GenerationConfig(
+                                speed = rate,
+                                phonemeCodepoints = codepoints,
+                            ),
+                        )
+                    }
+                }
             }
             val samples = generated?.samples ?: FloatArray(0)
             CrashLog.write(

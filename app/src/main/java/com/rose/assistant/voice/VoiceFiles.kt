@@ -13,9 +13,11 @@ import java.util.zip.ZipInputStream
 object VoiceFiles {
 
     const val PIPER_DIR = "voice-piper"
+    const val SUPERTONIC_DIR = "voice-supertonic"
     const val KWS_DIR = "voice-kws"
     const val ASR_DIR = "voice-asr"
     const val PIPER_MODEL = "ru_RU-irina-medium.onnx"
+    const val VOICE_SUPERTONIC = "supertonic"
     const val KWS_ENCODER = "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_DECODER = "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_JOINER = "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
@@ -26,11 +28,24 @@ object VoiceFiles {
     private const val BASE =
         "https://github.com/mensori-dev/rose-assistant/releases/download/voice-pack-v1"
 
+    private val SUPERTONIC_FILES = listOf(
+        "duration_predictor.int8.onnx",
+        "text_encoder.int8.onnx",
+        "vector_estimator.int8.onnx",
+        "vocoder.int8.onnx",
+        "tts.json",
+        "unicode_indexer.bin",
+        "voice.bin",
+    )
+
     const val PIPER_URL = "$BASE/rose-voice-irina.zip"
+    const val SUPERTONIC_URL = "$BASE/rose-voice-supertonic-ru.zip"
     const val KWS_URL = "$BASE/rose-kws.zip"
     const val ASR_URL = "$BASE/rose-asr-ru.zip"
 
     fun piperDir(context: Context): File = File(context.filesDir, PIPER_DIR)
+
+    fun supertonicDir(context: Context): File = File(context.filesDir, SUPERTONIC_DIR)
 
     fun kwsDir(context: Context): File = File(context.filesDir, KWS_DIR)
 
@@ -40,8 +55,12 @@ object VoiceFiles {
         File(piperDir(context), PIPER_MODEL).exists() &&
             File(piperDir(context), "tokens.txt").exists()
 
+    fun supertonicInstalled(context: Context): Boolean =
+        SUPERTONIC_FILES.all { File(supertonicDir(context), it).exists() }
+
     /** Скачан ли голос для сохранённого режима (system не качается). */
     fun installedFor(context: Context, voiceMode: String): Boolean = when (voiceMode) {
+        VOICE_SUPERTONIC -> supertonicInstalled(context)
         "piper" -> piperInstalled(context)
         else -> true
     }
