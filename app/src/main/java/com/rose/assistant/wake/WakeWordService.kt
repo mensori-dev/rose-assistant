@@ -8,12 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.ToneGenerator
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.FeatureConfig
@@ -49,6 +48,7 @@ class WakeWordService : Service() {
     @Volatile private var paused = false
     @Volatile private var running = false
     @Volatile private var lastTriggerAt = 0L
+    @Volatile private var inForeground = false
 
     @Volatile private var record: AudioRecord? = null
     private var spotter: KeywordSpotter? = null
@@ -60,7 +60,9 @@ class WakeWordService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat()
+        // Если foreground не поднялся (Android не даёт микрофон из фона после
+        // перезагрузки), дальше не идём: без foreground цикл микрофона нельзя.
+        if (!startForegroundCompat()) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_PAUSE -> pauseLoop()
             ACTION_RESUME -> resumeLoop()
@@ -74,7 +76,8 @@ class WakeWordService : Service() {
         return START_STICKY
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(): Boolean {
+        if (inForeground) return true
         val manager = getSystemService(NotificationManager::class.java)
         if (manager != null && manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
@@ -95,16 +98,22 @@ class WakeWordService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .build()
-        try {
+        return try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
+            inForeground = true
+            true
         } catch (e: Throwable) {
             CrashLog.write("wake", "foreground failed: $e")
+            // Android 15/16 запрещает микрофон-сервис из фона. Честно говорим
+            // человеку, что делать, вместо молчаливой глухоты после перезагрузки.
+            postNoMicNotification(this)
             stopSelf()
+            false
         }
     }
 
@@ -122,7 +131,12 @@ class WakeWordService : Service() {
         paused = false
         val current = worker
         if (current?.isActive == true) {
-            // Дождаться, пока прошлый цикл отпустит микрофон, и поднять новый.
+            if (running) {
+                // Цикл уже слушает: микрофон и так включён, второй не нужен.
+                CrashLog.write("wake", "mic resume")
+                return
+            }
+            // Прошлый цикл ещё отпускает микрофон. Дождаться и поднять новый.
             scope.launch {
                 current.join()
                 if (!paused) startLoop()
@@ -243,12 +257,6 @@ class WakeWordService : Service() {
     }
 
     private fun onWake() {
-        try {
-            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
-            tone.startTone(ToneGenerator.TONE_PROP_ACK, 120)
-            tone.release()
-        } catch (_: Throwable) {
-        }
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -266,6 +274,7 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         alive = false
+        inForeground = false
         paused = true
         running = false
         try {
@@ -286,11 +295,49 @@ class WakeWordService : Service() {
         const val EXTRA_WAKE = "wake"
 
         private const val CHANNEL = "rose_wake"
+        private const val ALERT_CHANNEL = "rose_wake_alert"
         private const val NOTIFICATION_ID = 7311
+        private const val ALERT_ID = 7312
         private const val ACTION_PAUSE = "com.rose.assistant.wake.action.PAUSE"
         private const val ACTION_RESUME = "com.rose.assistant.wake.action.RESUME"
 
         @Volatile private var alive = false
+
+        /**
+         * Android 15/16 не даёт поднять микрофон-сервис из фона (например, после
+         * перезагрузки). Сообщаем человеку, что делать, вместо тихой глухоты.
+         */
+        private fun postNoMicNotification(context: Context) {
+            try {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (manager != null && manager.getNotificationChannel(ALERT_CHANNEL) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            ALERT_CHANNEL,
+                            "Роуз не слышит",
+                            NotificationManager.IMPORTANCE_LOW,
+                        ),
+                    )
+                }
+                val open = PendingIntent.getActivity(
+                    context,
+                    1,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val notification = NotificationCompat.Builder(context, ALERT_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Роуз не слышит")
+                    .setContentText("Android не дал микрофон в фоне. Открой приложение, чтобы включить слух.")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setSilent(true)
+                    .build()
+                NotificationManagerCompat.from(context).notify(ALERT_ID, notification)
+            } catch (_: Throwable) {
+                // Уведомление не критично: приложение всё равно поднимется при открытии.
+            }
+        }
 
         fun start(context: Context) {
             if (!VoiceFiles.kwsInstalled(context)) return
@@ -299,7 +346,9 @@ class WakeWordService : Service() {
                     context,
                     Intent(context, WakeWordService::class.java),
                 )
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                CrashLog.write("wake", "start failed: $e")
+                postNoMicNotification(context)
             }
         }
 

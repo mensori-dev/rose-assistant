@@ -12,7 +12,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,14 +70,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -97,6 +98,7 @@ import com.rose.assistant.ui.theme.RoseBackgroundBrush
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import com.rose.assistant.ui.theme.RoseBloodSoft
+import kotlin.math.sin
 
 @Composable
 fun MainScreen(
@@ -105,8 +107,11 @@ fun MainScreen(
     partial: String,
     banner: String?,
     pendingImage: String?,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    level: Float,
     onMicTap: () -> Unit,
-    onSendText: (String) -> Unit,
+    onSendDraft: () -> Unit,
     onAttachImage: (Uri) -> Unit,
     onClearImage: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -140,7 +145,6 @@ fun MainScreen(
         if (granted) onMicTap() else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    var draft by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val showTyping = status == RoseStatus.THINKING
     val itemCount = messages.size + if (showTyping) 1 else 0
@@ -163,6 +167,7 @@ fun MainScreen(
         ) {
             Header(
                 status = status,
+                level = level,
                 onOpenWork = onOpenWork,
                 onOpenSettings = onOpenSettings,
             )
@@ -218,22 +223,16 @@ fun MainScreen(
 
             Composer(
                 draft = draft,
-                onDraftChange = { draft = it },
+                onDraftChange = onDraftChange,
                 canSend = (draft.isNotBlank() || pendingImage != null) &&
                     status != RoseStatus.THINKING,
                 status = status,
                 partial = partial,
                 pendingImage = pendingImage,
+                level = level,
                 onAttach = onPickImage,
                 onClearImage = onClearImage,
-                onSend = {
-                    if ((draft.isNotBlank() || pendingImage != null) &&
-                        status != RoseStatus.THINKING
-                    ) {
-                        onSendText(draft)
-                        draft = ""
-                    }
-                },
+                onSend = onSendDraft,
                 onMicClick = onMicClick,
             )
         }
@@ -243,6 +242,7 @@ fun MainScreen(
 @Composable
 private fun Header(
     status: RoseStatus,
+    level: Float,
     onOpenWork: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -264,7 +264,7 @@ private fun Header(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            RoseBloom(status = status, modifier = Modifier.fillMaxSize())
+            RoseBloom(status = status, level = level, modifier = Modifier.fillMaxSize())
         }
 
         Spacer(Modifier.width(12.dp))
@@ -277,16 +277,22 @@ private fun Header(
                 letterSpacing = 7.sp,
                 fontWeight = FontWeight.Light,
             )
-            AnimatedContent(
-                targetState = statusLabel(status),
-                label = "status",
-            ) { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    letterSpacing = 0.5.sp,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedContent(
+                    targetState = statusLabel(status),
+                    label = "status",
+                ) { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        letterSpacing = 0.5.sp,
+                    )
+                }
+                if (status == RoseStatus.LISTENING) {
+                    Spacer(Modifier.width(8.dp))
+                    LevelBars(level)
+                }
             }
         }
 
@@ -317,6 +323,7 @@ private fun Composer(
     status: RoseStatus,
     partial: String,
     pendingImage: String?,
+    level: Float,
     onAttach: () -> Unit,
     onClearImage: () -> Unit,
     onSend: () -> Unit,
@@ -426,7 +433,7 @@ private fun Composer(
                             }
                         },
                     )
-                    MicButton(status = status, onClick = onMicClick)
+                    MicButton(status = status, level = level, onClick = onMicClick)
                 }
             }
 
@@ -438,7 +445,7 @@ private fun Composer(
 }
 
 @Composable
-private fun MicButton(status: RoseStatus, onClick: () -> Unit) {
+private fun MicButton(status: RoseStatus, level: Float, onClick: () -> Unit) {
     val listening = status == RoseStatus.LISTENING
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -447,27 +454,19 @@ private fun MicButton(status: RoseStatus, onClick: () -> Unit) {
         animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
         label = "micPress",
     )
-
-    val transition = if (listening) rememberInfiniteTransition(label = "micPulse") else null
-    val scale = if (listening && transition != null) {
-        val pulse by transition.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "micPulseScale",
-        )
-        pulse
-    } else {
-        pressScale
-    }
+    val power = level.coerceIn(0f, 1f)
+    val levelScale by animateFloatAsState(
+        targetValue = 1f + power * 0.16f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+        label = "micLevel",
+    )
+    val scale = if (listening) levelScale else pressScale
     val gradient = if (listening) {
         Brush.linearGradient(listOf(RoseBloodSoft, RoseBlood))
     } else {
         Brush.linearGradient(listOf(Color(0xFF3A1B22), Color(0xFF2A1218)))
     }
+    val borderAlpha = if (listening) 0.35f + 0.5f * power else 0f
 
     Box(
         modifier = Modifier
@@ -477,7 +476,7 @@ private fun MicButton(status: RoseStatus, onClick: () -> Unit) {
             .background(gradient)
             .border(
                 width = 1.dp,
-                color = if (listening) RoseBloodSoft.copy(alpha = 0.55f) else Color.Transparent,
+                color = RoseBloodSoft.copy(alpha = borderAlpha),
                 shape = CircleShape,
             )
             .clickable(
@@ -493,6 +492,31 @@ private fun MicButton(status: RoseStatus, onClick: () -> Unit) {
             tint = if (listening) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
+    }
+}
+
+/** Живая шкала голоса: три столбика скачут от реальной громкости микрофона. */
+@Composable
+private fun LevelBars(level: Float) {
+    val clock by rememberInfiniteTransition(label = "bars").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(900, easing = LinearEasing)),
+        label = "barsClock",
+    )
+    val power = level.coerceIn(0f, 1f)
+    Canvas(modifier = Modifier.size(width = 26.dp, height = 14.dp)) {
+        val barWidth = size.width / 7f
+        repeat(3) { index ->
+            val phase = sin(clock * 6.28f + index * 2.1f) * 0.5f + 0.5f
+            val height = (0.22f + 0.55f * power * phase + 0.12f * power) * size.height
+            drawRoundRect(
+                color = Color(0xFFFF5C74).copy(alpha = 0.45f + 0.5f * power),
+                topLeft = Offset(index * barWidth * 2f + barWidth * 0.35f, size.height - height),
+                size = Size(barWidth * 0.9f, height),
+                cornerRadius = CornerRadius(barWidth * 0.45f),
+            )
+        }
     }
 }
 

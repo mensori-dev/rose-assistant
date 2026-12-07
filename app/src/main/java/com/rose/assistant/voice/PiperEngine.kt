@@ -24,6 +24,13 @@ object PiperEngine {
 
     const val MODEL_FILE = "ru_RU-irina-medium.onnx"
 
+    /**
+     * 07.12: первый синтез на sherpa-onnx 2.0.3 роняет процесс нативным падением
+     * в generate(). Пока корень не пойман, живой голос не включаем и молчим
+     * системным, чтобы каждый ответ не убивал приложение.
+     */
+    const val TEMPORARILY_DISABLED = true
+
     @Volatile private var tts: OfflineTts? = null
     @Volatile private var phonemizerReady = false
     @Volatile private var stopRequested = false
@@ -43,7 +50,9 @@ object PiperEngine {
             if (!phonemizerReady) {
                 CrashLog.write("piper", "init phonemizer")
                 val code = piperPhonemizeInitialize(context.applicationContext)
-                if (code != 0) return "фонемизатор не поднялся, код $code"
+                // espeak при успехе возвращает частоту дискретизации (22050),
+                // ошибка это только отрицательное значение.
+                if (code < 0) return "фонемизатор не поднялся, код $code"
                 phonemizerReady = true
             }
             CrashLog.write("piper", "init model")

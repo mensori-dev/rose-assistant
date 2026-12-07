@@ -77,6 +77,7 @@ import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.data.modelOption
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
+import com.rose.assistant.voice.PiperEngine
 import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -310,50 +311,60 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
             SectionTitle("Голос")
 
-            VoiceRow(
-                label = if (piperReady) "Rose, живой голос (Ирина)" else "Rose, живой голос",
-                selected = settings.voiceMode == VOICE_PIPER,
-                onSelect = {
-                    if (piperReady) vm.usePiperVoice() else vm.downloadPiperVoice()
-                },
-            )
-            if (!piperReady) {
-                val progress = vm.voiceProgress
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (progress != null) {
-                            "Скачиваю: ${(progress * 100).toInt()}%"
-                        } else {
-                            "Не скачан, весит около 60 МБ"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (progress == null) {
-                        TextButton(onClick = vm::downloadPiperVoice) { Text("Скачать") }
-                    }
-                }
-                vm.voiceError?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-                }
-            } else if (settings.voiceMode == VOICE_PIPER) {
+            if (PiperEngine.TEMPORARILY_DISABLED) {
                 Text(
-                    text = "Работает на телефоне без интернета.",
+                    text = "Живой голос временно выключен: первый синтез роняет приложение, " +
+                        "чиню движок. Пока Rose говорит системным голосом.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                 )
+            } else {
+                VoiceRow(
+                    label = if (piperReady) "Rose, живой голос (Ирина)" else "Rose, живой голос",
+                    selected = settings.voiceMode == VOICE_PIPER,
+                    onSelect = {
+                        if (piperReady) vm.usePiperVoice() else vm.downloadPiperVoice()
+                    },
+                )
+                if (!piperReady) {
+                    val progress = vm.voiceProgress
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (progress != null) {
+                                "Скачиваю: ${(progress * 100).toInt()}%"
+                            } else {
+                                "Не скачан, весит около 60 МБ"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (progress == null) {
+                            TextButton(onClick = vm::downloadPiperVoice) { Text("Скачать") }
+                        }
+                    }
+                    vm.voiceError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                } else if (settings.voiceMode == VOICE_PIPER) {
+                    Text(
+                        text = "Работает на телефоне без интернета.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                    )
+                }
             }
 
             VoiceRow(
@@ -517,6 +528,62 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 Text("Разрешить поверх окон")
             }
 
+            SectionTitle("Распознавание речи")
+
+            SwitchLine(
+                label = "Своё, без Google",
+                checked = settings.offlineAsr,
+                onChange = vm::setOfflineAsr,
+            )
+            if (!VoiceFiles.asrInstalled(context)) {
+                val asrProgress = vm.asrProgress
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (asrProgress != null) {
+                            "Скачиваю распознавание: ${(asrProgress * 100).toInt()}%"
+                        } else {
+                            "Модель около 22 МБ"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (asrProgress == null) {
+                        TextButton(onClick = vm::downloadAsrModel) { Text("Скачать") }
+                    }
+                }
+                vm.asrError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = "Работает на телефоне без интернета и без писков Google. " +
+                        "После речи ждёт две секунды, потом текст падает в поле ввода.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (!settings.offlineAsr) {
+                Text(
+                    text = "Сейчас слушает системный Google: он пикает на старте и может " +
+                        "обрезать на полуслове. Включи «Своё», чтобы этого не было.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+                )
+            }
+
             SectionTitle("Озвучка")
 
             SwitchLine(
@@ -598,6 +665,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             readIncoming = settings.readIncoming,
                             readDigest = settings.readDigest,
                             wakeEnabled = settings.wakeEnabled,
+                            offlineAsr = settings.offlineAsr,
                         ),
                     )
                     saved = true

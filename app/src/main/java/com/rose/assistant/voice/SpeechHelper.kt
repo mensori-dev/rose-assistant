@@ -14,6 +14,7 @@ class SpeechHelper(
     private val onResult: (String) -> Unit,
     private val onError: (String) -> Unit,
     private val onFinished: () -> Unit,
+    private val onLevel: (Float) -> Unit = {},
 ) {
 
     private var recognizer: SpeechRecognizer? = null
@@ -60,7 +61,10 @@ class SpeechHelper(
 
                 override fun onBeginningOfSpeech() = Unit
 
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) {
+                    // rmsdB примерно от -2 до 10: переводим в 0..1 для анимации.
+                    onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+                }
 
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 

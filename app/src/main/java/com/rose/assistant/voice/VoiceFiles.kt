@@ -14,20 +14,27 @@ object VoiceFiles {
 
     const val PIPER_DIR = "voice-piper"
     const val KWS_DIR = "voice-kws"
+    const val ASR_DIR = "voice-asr"
     const val PIPER_MODEL = "ru_RU-irina-medium.onnx"
     const val KWS_ENCODER = "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_DECODER = "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
     const val KWS_JOINER = "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+    const val ASR_ENCODER = "encoder.int8.onnx"
+    const val ASR_DECODER = "decoder.onnx"
+    const val ASR_JOINER = "joiner.int8.onnx"
 
     private const val BASE =
         "https://github.com/mensori-dev/rose-assistant/releases/download/voice-pack-v1"
 
     const val PIPER_URL = "$BASE/rose-voice-irina.zip"
     const val KWS_URL = "$BASE/rose-kws.zip"
+    const val ASR_URL = "$BASE/rose-asr-ru.zip"
 
     fun piperDir(context: Context): File = File(context.filesDir, PIPER_DIR)
 
     fun kwsDir(context: Context): File = File(context.filesDir, KWS_DIR)
+
+    fun asrDir(context: Context): File = File(context.filesDir, ASR_DIR)
 
     fun piperInstalled(context: Context): Boolean =
         File(piperDir(context), PIPER_MODEL).exists() &&
@@ -36,6 +43,11 @@ object VoiceFiles {
     fun kwsInstalled(context: Context): Boolean =
         listOf(KWS_ENCODER, KWS_DECODER, KWS_JOINER, "tokens.txt").all {
             File(kwsDir(context), it).exists()
+        }
+
+    fun asrInstalled(context: Context): Boolean =
+        listOf(ASR_ENCODER, ASR_DECODER, ASR_JOINER, "tokens.txt").all {
+            File(asrDir(context), it).exists()
         }
 
     /**

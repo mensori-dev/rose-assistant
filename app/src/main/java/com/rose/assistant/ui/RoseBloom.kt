@@ -32,7 +32,7 @@ import kotlin.math.sin
  * Лепестки строятся один раз на размер и переиспользуются между кадрами.
  */
 @Composable
-fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
+fun RoseBloom(status: RoseStatus, level: Float = 0f, modifier: Modifier = Modifier) {
     val clock by rememberInfiniteTransition(label = "rose").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -68,7 +68,8 @@ fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
     val angle = clock * 360f * 1.2f * speed
     val breath = 1f + amplitude * sin(clock * twoPi * 3f)
     val wobble = if (status == RoseStatus.SPEAKING) sin(clock * twoPi * 6f) * 1.8f else 0f
-    val ripple = if (status == RoseStatus.LISTENING) (clock * 3f) % 1f else -1f
+    val ripple = if (status == RoseStatus.LISTENING) (clock * 2.6f) % 1f else -1f
+    val power = level.coerceIn(0f, 1f)
 
     val cache = remember { RoseCache() }
 
@@ -90,14 +91,22 @@ fun RoseBloom(status: RoseStatus, modifier: Modifier = Modifier) {
         )
 
         if (ripple >= 0f) {
+            // Громкость голоса подмешивается в волну: тихо — спокойно, громко — ярче.
+            val loud = 0.35f + 0.65f * power
             drawCircle(
-                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.30f),
-                radius = radius * (0.45f + 0.55f * ripple),
+                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.38f * loud),
+                radius = radius * (0.42f + 0.58f * ripple * loud),
                 center = center,
             )
             drawCircle(
-                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.12f),
-                radius = radius * (0.30f + 0.40f * ripple),
+                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.16f * loud),
+                radius = radius * (0.28f + 0.42f * ripple * loud),
+                center = center,
+            )
+            // Тёплое свечение вокруг розы от живого голоса.
+            drawCircle(
+                color = Color(0xFFFF8A9E).copy(alpha = 0.16f * power),
+                radius = radius * 0.98f,
                 center = center,
             )
         }

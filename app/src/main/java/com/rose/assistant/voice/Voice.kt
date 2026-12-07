@@ -40,7 +40,10 @@ object Voice {
         lastContext = context.applicationContext
         WakeWordService.pauseMic(context)
 
-        if (settings.voiceMode == VOICE_PIPER && VoiceFiles.piperInstalled(context)) {
+        if (settings.voiceMode == VOICE_PIPER &&
+            VoiceFiles.piperInstalled(context) &&
+            !PiperEngine.TEMPORARILY_DISABLED
+        ) {
             val appContext = context.applicationContext
             PiperEngine.stop()
             scope.launch {

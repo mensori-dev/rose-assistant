@@ -23,6 +23,7 @@ import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.voice.OfflineSpeech
 import com.rose.assistant.voice.PiperEngine
 import com.rose.assistant.voice.SpeechHelper
 import com.rose.assistant.voice.Voice
@@ -87,6 +88,21 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     var wakeError by mutableStateOf<String?>(null)
         private set
 
+    /** Текст в поле ввода: диктовка падает сюда, отправка по кнопке. */
+    var draft by mutableStateOf("")
+        private set
+
+    /** Громкость голоса 0..1 для живой анимации. */
+    var level by mutableStateOf(0f)
+        private set
+
+    /** 0..1 пока качается модель офлайн-распознавания. */
+    var asrProgress by mutableStateOf<Float?>(null)
+        private set
+
+    var asrError by mutableStateOf<String?>(null)
+        private set
+
     /** Причину сбоя живого голоса пишем в чат один раз за сессию. */
     private var piperFailureLogged = false
 
@@ -97,21 +113,49 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val speech = SpeechHelper(
         context = app,
         onPartial = { partial = it },
-        onResult = { onUserSaid(it) },
-        onError = {
-            WakeWordService.resumeMic(app)
-            banner = it
-            partial = ""
-            status = RoseStatus.IDLE
-        },
-        onFinished = {
-            WakeWordService.resumeMic(app)
-            if (status == RoseStatus.LISTENING) {
-                partial = ""
-                status = RoseStatus.IDLE
-            }
-        },
+        onResult = { appendDictation(it) },
+        onLevel = { level = it },
+        onError = { dictationError(it) },
+        onFinished = { finishDictation() },
     )
+
+    @Volatile private var offlineActive = false
+    private var offlineEngine: OfflineSpeech? = null
+
+    private fun offline(): OfflineSpeech = offlineEngine ?: OfflineSpeech(
+        context = getApplication(),
+        onPartial = { partial = it },
+        onResult = { appendDictation(it) },
+        onLevel = { level = it },
+        onError = { dictationError(it) },
+        onFinished = { finishDictation() },
+    ).also { offlineEngine = it }
+
+    /**
+     * Диктовка кладёт текст в поле, а не отправляет сама. Если система обрезала
+     * на полуслове, человек жмёт микрофон ещё раз: кусок дописывается с пробелом.
+     */
+    private fun appendDictation(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        draft = if (draft.isBlank()) clean else draft.trimEnd() + " " + clean
+        partial = ""
+    }
+
+    private fun finishDictation() {
+        WakeWordService.resumeMic(getApplication())
+        partial = ""
+        level = 0f
+        if (status == RoseStatus.LISTENING) status = RoseStatus.IDLE
+    }
+
+    private fun dictationError(message: String) {
+        WakeWordService.resumeMic(getApplication())
+        banner = message
+        partial = ""
+        level = 0f
+        status = RoseStatus.IDLE
+    }
 
     init {
         loadHistory()
@@ -321,6 +365,30 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         downloadWakeModel(andThenStart = settings.wakeEnabled)
     }
 
+    fun setOfflineAsr(enabled: Boolean) {
+        settings = settings.copy(offlineAsr = enabled)
+        store.save(settings)
+    }
+
+    /** Своё распознавание речи: ~22 МБ, работает без Google и без интернета. */
+    fun downloadAsrModel() {
+        if (asrProgress != null) return
+        asrError = null
+        asrProgress = 0f
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                VoiceFiles.download(
+                    context = app,
+                    urlString = VoiceFiles.ASR_URL,
+                    targetDir = VoiceFiles.asrDir(app),
+                ) { progress -> asrProgress = progress }
+            }
+            asrProgress = null
+            if (!ok) asrError = "Не скачалось. Проверь связь и попробуй ещё раз."
+        }
+    }
+
     /** Позвали по слову «Роуз»: сразу слушаем. */
     fun onWake() {
         if (status == RoseStatus.LISTENING) return
@@ -340,7 +408,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 Voice.stop()
                 startListening()
             }
-            RoseStatus.LISTENING -> speech.stop()
+            RoseStatus.LISTENING -> if (offlineActive) offline().stop() else speech.stop()
             RoseStatus.IDLE -> startListening()
         }
     }
@@ -378,6 +446,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         sendToRose(clean, image)
     }
 
+    fun updateDraft(text: String) {
+        draft = text
+    }
+
+    /** Отправка кнопкой: диктовка кладёт текст в поле и больше не улетает сама. */
+    fun sendDraft() {
+        val text = draft.trim()
+        val image = pendingImage
+        if (text.isBlank() && image == null) return
+        if (status == RoseStatus.THINKING) {
+            banner = "Я ещё думаю над предыдущим. Секунду."
+            return
+        }
+        draft = ""
+        onSendText(text)
+    }
+
     private fun startListening() {
         if (!settings.isConfigured) {
             banner = "Сначала заполни настройки: адрес API, ключ и модель."
@@ -386,15 +471,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         banner = null
         partial = ""
+        level = 0f
         WakeWordService.pauseMic(getApplication())
         status = RoseStatus.LISTENING
-        speech.start()
-    }
-
-    private fun onUserSaid(text: String) {
-        partial = ""
-        if (handleCommand(text)) return
-        sendToRose(text)
+        offlineActive = settings.offlineAsr && VoiceFiles.asrInstalled(getApplication())
+        if (offlineActive) offline().start() else speech.start()
     }
 
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
@@ -608,6 +689,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         speech.destroy()
+        offlineEngine?.destroy()
         Voice.stop()
     }
 

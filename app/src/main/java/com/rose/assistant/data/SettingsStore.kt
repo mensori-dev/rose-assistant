@@ -14,6 +14,8 @@ data class RoseSettings(
     val readIncoming: Boolean = false,
     val readDigest: Boolean = false,
     val wakeEnabled: Boolean = false,
+    /** Своё распознавание речи на телефоне: без Google и его писков. */
+    val offlineAsr: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = apiUrl.isNotBlank() && model.isNotBlank()
@@ -34,18 +36,35 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("rose", Context.MODE_PRIVATE)
 
-    fun load(): RoseSettings = RoseSettings(
-        apiUrl = prefs.getString(KEY_API_URL, "") ?: "",
-        apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
-        model = prefs.getString(KEY_MODEL, "") ?: "",
-        personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
-        voiceName = prefs.getString(KEY_VOICE, "") ?: "",
-        speechRate = prefs.getFloat(KEY_RATE, 1.0f),
-        voiceMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM,
-        readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
-        readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
-        wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
-    )
+    fun load(): RoseSettings {
+        forceSystemVoiceOnce()
+        return RoseSettings(
+            apiUrl = prefs.getString(KEY_API_URL, "") ?: "",
+            apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
+            model = prefs.getString(KEY_MODEL, "") ?: "",
+            personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
+            voiceName = prefs.getString(KEY_VOICE, "") ?: "",
+            speechRate = prefs.getFloat(KEY_RATE, 1.0f),
+            voiceMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM,
+            readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
+            readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
+            wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
+            offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
+        )
+    }
+
+    /**
+     * 07.12: первый синтез живого голоса роняет процесс (нативный краш
+     * sherpa-onnx 2.0.3). До починки один раз переводим всё на системный
+     * голос, чтобы Rose не убивала приложение каждым ответом.
+     */
+    private fun forceSystemVoiceOnce() {
+        if (prefs.getBoolean(KEY_VOICE_SYSTEM_FORCED, false)) return
+        prefs.edit()
+            .putString(KEY_VOICE_MODE, VOICE_SYSTEM)
+            .putBoolean(KEY_VOICE_SYSTEM_FORCED, true)
+            .apply()
+    }
 
     fun save(settings: RoseSettings) {
         prefs.edit()
@@ -59,6 +78,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_READ_INCOMING, settings.readIncoming)
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
+            .putBoolean(KEY_OFFLINE_ASR, settings.offlineAsr)
             .apply()
     }
 
@@ -73,5 +93,7 @@ class SettingsStore(context: Context) {
         const val KEY_READ_INCOMING = "read_incoming"
         const val KEY_READ_DIGEST = "read_digest"
         const val KEY_WAKE = "wake_enabled"
+        const val KEY_OFFLINE_ASR = "offline_asr"
+        const val KEY_VOICE_SYSTEM_FORCED = "voice_system_forced"
     }
 }
