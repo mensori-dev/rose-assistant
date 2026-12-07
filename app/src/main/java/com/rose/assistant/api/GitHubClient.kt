@@ -38,8 +38,10 @@ class GitHubClient {
 
     suspend fun list(settings: RoseSettings, path: String): List<GitHubEntry> =
         withContext(Dispatchers.IO) {
-            val clean = path.trim().trim('/').ifBlank { "" }
-            val url = "${base(settings)}/contents/${encodePath(clean)}?ref=${branch(settings)}"
+            val raw = path.trim().trim('/')
+            val clean = if (raw == "." || raw == "./") "" else raw
+            val suffix = if (clean.isEmpty()) "" else "/${encodePath(clean)}"
+            val url = "${base(settings)}/contents$suffix?ref=${branch(settings)}"
             val (code, text) = request(settings, "GET", url)
             if (code == 404) return@withContext emptyList()
             if (code !in 200..299) throw fail(code, text)
