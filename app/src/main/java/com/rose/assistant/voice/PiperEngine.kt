@@ -25,11 +25,11 @@ object PiperEngine {
     const val MODEL_FILE = "ru_RU-irina-medium.onnx"
 
     /**
-     * 07.12: первый синтез на sherpa-onnx 2.0.3 роняет процесс нативным падением
-     * в generate(). Пока корень не пойман, живой голос не включаем и молчим
-     * системным, чтобы каждый ответ не убивал приложение.
+     * Аварийный выключатель живого голоса. 07.12 включён обратно: причиной
+     * вылета был JNI-колбэк, которого не находил Android, а синтез теперь
+     * работает без колбэка (generateWithConfig + проигрывание из буфера).
      */
-    const val TEMPORARILY_DISABLED = true
+    const val TEMPORARILY_DISABLED = false
 
     @Volatile private var tts: OfflineTts? = null
     @Volatile private var phonemizerReady = false
