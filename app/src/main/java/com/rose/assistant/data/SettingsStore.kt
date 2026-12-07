@@ -18,6 +18,10 @@ data class RoseSettings(
     val wakeEnabled: Boolean = false,
     /** Своё распознавание речи на телефоне: без Google и его писков. */
     val offlineAsr: Boolean = true,
+    /** GitHub для вайбкодинга с телефона: токен, репозиторий, ветка. */
+    val githubToken: String = "",
+    val githubRepo: String = "mensori-dev/rose-assistant",
+    val githubBranch: String = "main",
 ) {
     val isConfigured: Boolean
         get() = apiUrl.isNotBlank() && model.isNotBlank()
@@ -70,6 +74,10 @@ class SettingsStore(context: Context) {
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
             offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
+            githubToken = prefs.getString(KEY_GH_TOKEN, "") ?: "",
+            githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
+                ?: "mensori-dev/rose-assistant",
+            githubBranch = prefs.getString(KEY_GH_BRANCH, "main") ?: "main",
         )
     }
 
@@ -100,6 +108,9 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
             .putBoolean(KEY_OFFLINE_ASR, settings.offlineAsr)
+            .putString(KEY_GH_TOKEN, settings.githubToken)
+            .putString(KEY_GH_REPO, settings.githubRepo)
+            .putString(KEY_GH_BRANCH, settings.githubBranch)
             .apply()
     }
 
@@ -116,6 +127,9 @@ class SettingsStore(context: Context) {
         const val KEY_READ_DIGEST = "read_digest"
         const val KEY_WAKE = "wake_enabled"
         const val KEY_OFFLINE_ASR = "offline_asr"
+        const val KEY_GH_TOKEN = "github_token"
+        const val KEY_GH_REPO = "github_repo"
+        const val KEY_GH_BRANCH = "github_branch"
         const val KEY_VOICE_SYSTEM_FORCED = "voice_system_forced"
     }
 }

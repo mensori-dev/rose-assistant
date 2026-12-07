@@ -97,6 +97,10 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     var speechRate by remember { mutableStateOf(settings.speechRate) }
     var speechPitch by remember { mutableStateOf(settings.speechPitch) }
     var keyVisible by remember { mutableStateOf(false) }
+    var ghVisible by remember { mutableStateOf(false) }
+    var githubToken by remember { mutableStateOf(settings.githubToken) }
+    var githubRepo by remember { mutableStateOf(settings.githubRepo) }
+    var githubBranch by remember { mutableStateOf(settings.githubBranch) }
     var saved by remember { mutableStateOf(false) }
     var showSystemVoices by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
@@ -636,6 +640,77 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
 
+            SectionTitle("Код на телефоне")
+
+            Text(
+                text = "Rose правит файлы в GitHub и запускает сборку APK в Actions. " +
+                    "Нужен токен с правами Contents и Actions (запись). " +
+                    "Задача ставится командой: «код добавь кнопку…».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            )
+            OutlinedTextField(
+                value = githubToken,
+                onValueChange = {
+                    githubToken = it
+                    saved = false
+                },
+                label = { Text("Токен GitHub") },
+                singleLine = true,
+                visualTransformation = if (ghVisible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(onClick = { ghVisible = !ghVisible }) {
+                        Icon(
+                            imageVector = if (ghVisible) {
+                                Icons.Filled.VisibilityOff
+                            } else {
+                                Icons.Filled.Visibility
+                            },
+                            contentDescription = if (ghVisible) "Скрыть" else "Показать",
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = githubRepo,
+                onValueChange = {
+                    githubRepo = it
+                    saved = false
+                },
+                label = { Text("Репозиторий") },
+                placeholder = { Text("mensori-dev/rose-assistant") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+            OutlinedTextField(
+                value = githubBranch,
+                onValueChange = {
+                    githubBranch = it
+                    saved = false
+                },
+                label = { Text("Ветка") },
+                placeholder = { Text("main") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+            Text(
+                text = "Команды: «собери приложение», «статус сборки», " +
+                    "«установи апк». Токен хранится только на телефоне.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
+
             SectionTitle("Распознавание речи")
 
             SwitchLine(
@@ -775,6 +850,9 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             readDigest = settings.readDigest,
                             wakeEnabled = settings.wakeEnabled,
                             offlineAsr = settings.offlineAsr,
+                            githubToken = githubToken.trim(),
+                            githubRepo = githubRepo.trim(),
+                            githubBranch = githubBranch.trim().ifBlank { "main" },
                         ),
                     )
                     saved = true

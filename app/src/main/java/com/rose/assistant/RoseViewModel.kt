@@ -12,8 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rose.assistant.agent.CodeAgent
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.api.GitHubClient
+import com.rose.assistant.automation.ApkInstaller
 import com.rose.assistant.automation.BatchService
 import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.RoseApp
@@ -59,6 +62,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
     private val client = ChatClient()
+    private val github = GitHubClient()
     private val chat = ChatRepository(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
     private val chatPrefs = app.getSharedPreferences("rose_chat", Application.MODE_PRIVATE)
@@ -664,6 +668,40 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
+            body.startsWith("код ") || body.startsWith("код:") ||
+                body.startsWith("задача ") || body.startsWith("сделай в коде ") -> {
+                val task = when {
+                    body.startsWith("код:") -> raw.trim().substringAfter("код:").trim()
+                    body.startsWith("код ") -> raw.trim().substringAfter("код ").trim()
+                    body.startsWith("задача ") -> raw.trim().substringAfter("задача ").trim()
+                    else -> raw.trim().substringAfter("сделай в коде ").trim()
+                }
+                if (task.isBlank()) {
+                    answer("Скажи задачу: «код добавь кнопку…».")
+                } else {
+                    runCodeAgent(raw, task)
+                }
+                true
+            }
+
+            cmd.contains("статус сборки") || cmd.contains("что со сборкой") ||
+                cmd.contains("сборка готова") -> {
+                codeStatus(raw)
+                true
+            }
+
+            cmd.contains("собери апк") || cmd.contains("собери приложение") ||
+                cmd.contains("запусти сборку") || cmd.contains("собери apk") -> {
+                startBuild(raw)
+                true
+            }
+
+            cmd.contains("установи апк") || cmd.contains("обнови приложение") ||
+                cmd.contains("поставь апк") -> {
+                installApk(raw)
+                true
+            }
+
             body.startsWith("открой ") -> {
                 val rest = body.removePrefix("открой ").trim()
                 val target = rest.substringBefore(" и ").trim()
@@ -734,6 +772,115 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         Voice.stop()
         partial = ""
         status = RoseStatus.IDLE
+    }
+
+    /** Вайбкодинг: модель правит репозиторий по шагам, мы показываем прогресс. */
+    private fun runCodeAgent(raw: String, task: String) {
+        val app = getApplication<Application>()
+        replyJob = viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            status = RoseStatus.THINKING
+            val text = when {
+                !settings.isConfigured ->
+                    "Сначала заполни настройки API."
+
+                settings.githubToken.isBlank() ->
+                    "Для кода нужен токен GitHub: Настройки → «Код на телефоне»."
+
+                else -> runCatching {
+                    CodeAgent(app, settings, client, github, goSessionId)
+                        .run(task) { step -> banner = step }
+                }.getOrElse { error ->
+                    CrashLog.write("agent", "код: $error")
+                    "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+                }
+            }
+            banner = null
+            status = RoseStatus.THINKING
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(fromUser = false, text = text)
+            }
+            appendMessage(roseRow)
+            speak(text)
+        }
+    }
+
+    private fun startBuild(raw: String) {
+        viewModelScope.launch {
+            val text = when {
+                settings.githubToken.isBlank() ->
+                    "Нужен токен GitHub: Настройки → «Код на телефоне»."
+
+                else -> runCatching {
+                    github.dispatchBuild(settings, "android.yml")
+                    "Сборка запущена. Скажи «статус сборки», когда захочешь проверить."
+                }.getOrElse { "Не получилось: ${it.message ?: "ошибка"}." }
+            }
+            answerTo(raw, text)
+        }
+    }
+
+    private fun codeStatus(raw: String) {
+        viewModelScope.launch {
+            val text = when {
+                settings.githubToken.isBlank() ->
+                    "Нужен токен GitHub: Настройки → «Код на телефоне»."
+
+                else -> runCatching {
+                    val run = github.latestRun(settings)
+                        ?: return@runCatching "Сборок ещё не было. Скажи «собери приложение»."
+                    val base = github.describeRun(run)
+                    if (run.status != "completed") {
+                        base
+                    } else {
+                        val artifacts = github.artifacts(settings, run.id)
+                            .filterNot { it.expired }
+                        if (artifacts.isEmpty()) {
+                            "$base Артефактов нет."
+                        } else {
+                            "$base " + artifacts.joinToString(", ") {
+                                "${it.name} (${it.size / 1024 / 1024} МБ)"
+                            }
+                        }
+                    }
+                }.getOrElse { "Не получилось: ${it.message ?: "ошибка"}." }
+            }
+            answerTo(raw, text)
+        }
+    }
+
+    private fun installApk(raw: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val text = when {
+                settings.githubToken.isBlank() ->
+                    "Нужен токен GitHub: Настройки → «Код на телефоне»."
+
+                else -> runCatching {
+                    val run = github.latestRun(settings)
+                        ?: return@runCatching "Сборок ещё не было."
+                    if (run.conclusion != "success") {
+                        return@runCatching "Последняя сборка не удалась: ${github.describeRun(run)}"
+                    }
+                    val artifact = github.artifacts(settings, run.id)
+                        .firstOrNull { !it.expired }
+                        ?: return@runCatching "У сборки нет артефактов."
+                    val zip = File(app.cacheDir, "rose-artifact.zip")
+                    if (!github.downloadArtifact(settings, artifact.id, zip)) {
+                        return@runCatching "Не смогла скачать APK."
+                    }
+                    val apk = ApkInstaller.unzipApk(app, zip)
+                        ?: return@runCatching "В артефакте нет APK."
+                    if (ApkInstaller.install(app, apk)) {
+                        "Скачала и открыла установщик. Подтверди установку."
+                    } else {
+                        "APK скачала, но установщик не открылся. Разреши установку из Rose."
+                    }
+                }.getOrElse { "Не получилось: ${it.message ?: "ошибка"}." }
+            }
+            answerTo(raw, text)
+        }
     }
 
     /** Ответ в ленту и голосом, с записью реплики человека. */

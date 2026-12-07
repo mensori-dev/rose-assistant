@@ -29,6 +29,8 @@ class ChatClient {
         settings: RoseSettings,
         history: List<ChatMessage>,
         sessionId: String? = null,
+        /** null: не добавлять блок про глаза и руки (агенту кода он мешает). */
+        capabilities: String? = com.rose.assistant.data.ROSE_CAPABILITIES,
     ): String =
         withContext(Dispatchers.IO) {
             val rawUrl = settings.apiUrl.trim().trimEnd('/')
@@ -56,11 +58,13 @@ class ChatClient {
                     "messages",
                     JSONArray().apply {
                         put(JSONObject().put("role", "system").put("content", settings.personality))
-                        put(
-                            JSONObject()
-                                .put("role", "system")
-                                .put("content", com.rose.assistant.data.ROSE_CAPABILITIES),
-                        )
+                        if (capabilities != null) {
+                            put(
+                                JSONObject()
+                                    .put("role", "system")
+                                    .put("content", capabilities),
+                            )
+                        }
                         history.takeLast(24).forEach { message ->
                             val image = message.imageBase64
                             val content = if (image != null) {
