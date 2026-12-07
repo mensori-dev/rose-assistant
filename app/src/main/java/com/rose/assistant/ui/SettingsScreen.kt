@@ -275,6 +275,7 @@ fun SettingsScreen(
                                         content = "Это проверка связи. Ответь одним коротким словом.",
                                     ),
                                 ),
+                                sessionId = "ses_rose_settings_test",
                             )
                             testResult = "Связь есть. Роуз ответила: $reply"
                         } catch (e: Exception) {
@@ -389,6 +390,7 @@ private fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
 private data class ApiPreset(val label: String, val url: String, val model: String)
 
 private val API_PRESETS = listOf(
+    ApiPreset("OpenCode Go", "https://opencode.ai/inference/go/openai/v1", "deepseek-v4.1-flash"),
     ApiPreset("Z.ai · бесплатно", "https://api.z.ai/api/paas/v4", "glm-4.7-flash"),
     ApiPreset("AITUNNEL", "https://api.aitunnel.ru/v1", "gpt-4o-mini"),
     ApiPreset(

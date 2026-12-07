@@ -24,6 +24,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
     private val client = ChatClient()
     private val speaker = Speaker(app)
+    private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
 
     var settings by mutableStateOf(store.load())
         private set
@@ -126,7 +127,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         status = RoseStatus.THINKING
         viewModelScope.launch {
             try {
-                val reply = client.complete(settings, conversation())
+                val reply = client.complete(settings, conversation(), sessionId = goSessionId)
                 messages = messages + UiMessage(fromUser = false, text = reply)
                 status = RoseStatus.SPEAKING
                 speaker.speak(reply)

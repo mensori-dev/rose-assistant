@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 
 data class RoseSettings(
-    val apiUrl: String = "https://api.z.ai/api/paas/v4",
+    val apiUrl: String = "https://opencode.ai/inference/go/openai/v1",
     val apiKey: String = "",
-    val model: String = "glm-4.7-flash",
+    val model: String = "deepseek-v4.1-flash",
     val personality: String = DEFAULT_PERSONALITY,
     val voiceName: String = "",
 ) {

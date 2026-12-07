@@ -20,7 +20,11 @@ class ChatException(message: String) : Exception(message)
  */
 class ChatClient {
 
-    suspend fun complete(settings: RoseSettings, history: List<ChatMessage>): String =
+    suspend fun complete(
+        settings: RoseSettings,
+        history: List<ChatMessage>,
+        sessionId: String? = null,
+    ): String =
         withContext(Dispatchers.IO) {
             val rawUrl = settings.apiUrl.trim().trimEnd('/')
             if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
@@ -56,6 +60,10 @@ class ChatClient {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
                 setRequestProperty("X-Title", "Rose")
+                setRequestProperty("User-Agent", "Rose/0.3 (personal assistant)")
+                if (rawUrl.contains("opencode.ai") && !sessionId.isNullOrBlank()) {
+                    setRequestProperty("x-opencode-session", sessionId)
+                }
             }
 
             try {
