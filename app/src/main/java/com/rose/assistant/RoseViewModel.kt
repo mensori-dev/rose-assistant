@@ -15,6 +15,8 @@ import androidx.lifecycle.viewModelScope
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.BatchService
+import com.rose.assistant.automation.RoseApp
+import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
@@ -30,6 +32,7 @@ import com.rose.assistant.voice.Voice
 import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -481,6 +484,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
     private fun handleCommand(raw: String): Boolean {
         val cmd = raw.lowercase(Locale.ROOT).replace('ё', 'е')
+        // Речь может начинаться с обращения: «Роуз, открой ВК».
+        val body = cmd.replaceFirst(Regex("^роуз[,\\s!.]*"), "").trim()
 
         fun answer(text: String) {
             viewModelScope.launch {
@@ -541,8 +546,60 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            cmd.contains("проверь вк") || cmd.contains("прочитай вк") -> {
-                answer("Глаз и рук пока нет, это следующая сборка. А входящие из ВК я и так вижу.")
+            cmd.contains("проверь вк") || cmd.contains("прочитай вк") ||
+                cmd.contains("что в вк") || cmd.contains("проверь вконтакте") -> {
+                eyesAction(raw) { checkMessenger(RoseApp.VK) }
+                true
+            }
+
+            cmd.contains("проверь ватсап") || cmd.contains("проверь вотсап") ||
+                cmd.contains("проверь вацап") || cmd.contains("прочитай ватсап") ||
+                cmd.contains("что в ватсапе") -> {
+                eyesAction(raw) { checkMessenger(RoseApp.WHATSAPP) }
+                true
+            }
+
+            cmd.contains("прочитай экран") || cmd.contains("что на экране") ||
+                cmd.contains("глянь на экран") -> {
+                eyesAction(raw) { readScreenAnswer() }
+                true
+            }
+
+            body.startsWith("открой ") -> {
+                val app = RoseApp.byAlias(body.removePrefix("открой "))
+                if (app == null) {
+                    false
+                } else {
+                    eyesAction(raw) { openApp(app) }
+                    true
+                }
+            }
+
+            body.startsWith("нажми ") -> {
+                val target = body.removePrefix("нажми ").trim().removePrefix("на ").trim()
+                eyesAction(raw) { RoseEyes.tap(target) }
+                true
+            }
+
+            body.startsWith("напиши в поле ") -> {
+                val text = raw.trim().substringAfter("напиши в поле").trim()
+                eyesAction(raw) { RoseEyes.type(text) }
+                true
+            }
+
+            body.startsWith("введи ") || body.startsWith("напечатай ") -> {
+                val text = raw.trim().substringAfter(' ').trim()
+                eyesAction(raw) { RoseEyes.type(text) }
+                true
+            }
+
+            body == "отправь" || body == "отправь сообщение" -> {
+                eyesAction(raw) { RoseEyes.send() }
+                true
+            }
+
+            body == "назад" || body == "вернись назад" -> {
+                eyesAction(raw) { RoseEyes.back() }
                 true
             }
 
@@ -553,6 +610,87 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
             else -> false
         }
+    }
+
+    /**
+     * Команды глаз и рук. Все идут через службу доступности: сначала проверяем,
+     * что доступ выдан, потом действие, потом ответ в ленту и голосом.
+     */
+    private fun eyesAction(raw: String, block: suspend () -> String) {
+        viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            status = RoseStatus.THINKING
+            val text = if (!RoseEyes.isEnabled(getApplication())) {
+                RoseEyes.NO_ACCESS
+            } else {
+                runCatching { block() }.getOrElse { error ->
+                    CrashLog.write("eyes", "команда не вышла: $error")
+                    "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+                }
+            }
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(fromUser = false, text = text)
+            }
+            appendMessage(roseRow)
+            speak(text)
+        }
+    }
+
+    private suspend fun openApp(app: RoseApp): String =
+        if (RoseEyes.open(getApplication(), app)) {
+            "Открываю ${app.title}."
+        } else {
+            "${app.title} на телефоне не установлен."
+        }
+
+    private suspend fun readScreenAnswer(): String {
+        val screen = RoseEyes.read() ?: return RoseEyes.NO_SCREEN
+        val lines = usefulLines(screen.lines)
+        if (lines.isEmpty()) return "На экране только пустые надписи, ничего не разобрать."
+        return "Вижу на экране:\n" + lines.take(40).joinToString("\n").take(1500)
+    }
+
+    /** Открывает мессенджер, ждёт отрисовки и пересказывает, что на экране. */
+    private suspend fun checkMessenger(app: RoseApp): String {
+        if (!RoseEyes.open(getApplication(), app)) {
+            return "${app.title} на телефоне не установлен."
+        }
+        delay(1600)
+        var screen = RoseEyes.read()
+        if (screen == null || screen.lines.size < 3) {
+            delay(1000)
+            screen = RoseEyes.read()
+        }
+        val snapshot = screen ?: return "${app.title} открыла, но ${RoseEyes.NO_SCREEN}"
+        val lines = usefulLines(snapshot.lines)
+        if (lines.isEmpty()) return "В ${app.title} на экране пока пусто."
+
+        val digest = lines.take(60).joinToString("\n").take(2500)
+        return summarizeScreen(app, digest)
+            ?: ("Вот что вижу в ${app.title}:\n" + lines.take(12).joinToString("\n").take(900))
+    }
+
+    /** Убираем пустышки и служебные надписи, чтобы модель не тонула в мусоре. */
+    private fun usefulLines(lines: List<String>): List<String> =
+        lines.map { it.trim() }
+            .filter { it.length >= 2 }
+            .filterNot { it.equals("назад", true) || it.equals("поиск", true) }
+            .distinct()
+
+    private suspend fun summarizeScreen(app: RoseApp, screen: String): String? {
+        if (!settings.isConfigured) return null
+        val prompt = "Это текст с экрана ${app.title} на моём телефоне. " +
+            "Коротко по-русски, двумя-тремя фразами: кто написал и о чём. " +
+            "Только по этому тексту, ничего не выдумывай. " +
+            "Если это не переписка, скажи, что видно.\n\n" + screen
+        return runCatching {
+            client.complete(
+                settings = settings,
+                history = listOf(ChatMessage(role = "user", content = prompt)),
+                sessionId = goSessionId,
+            )
+        }.getOrNull()
     }
 
     private fun sendToRose(text: String, image: String? = null) {

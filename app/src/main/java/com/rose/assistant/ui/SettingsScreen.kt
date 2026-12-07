@@ -65,10 +65,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rose.assistant.CrashLog
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.ALL_MODEL_IDS
 import com.rose.assistant.data.ModelOption
 import com.rose.assistant.data.RECOMMENDED_MODELS
@@ -527,6 +530,40 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             ) {
                 Text("Разрешить поверх окон")
             }
+
+            SectionTitle("Экран и руки")
+
+            var eyesOn by remember { mutableStateOf(RoseEyes.isEnabled(context)) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                eyesOn = RoseEyes.isEnabled(context)
+            }
+            Text(
+                text = if (eyesOn) {
+                    "Доступ есть. Rose по команде читает экран WhatsApp, ВКонтакте и Telegram, " +
+                        "нажимает, печатает и отправляет. Сама, без команды, ничего не делает."
+                } else {
+                    "Сейчас Rose не видит экран. Без этого не работают «проверь ВК», " +
+                        "«прочитай экран», «нажми …», «напиши в поле …»."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            Button(
+                onClick = { RoseEyes.openSettings(context) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Text(if (eyesOn) "Настройки доступности" else "Открыть настройки доступности")
+            }
+            Text(
+                text = "В списке служб найди Rose и включи. Android предупредит, что она " +
+                    "видит экран: так и есть, это и есть глаза.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            )
 
             SectionTitle("Распознавание речи")
 

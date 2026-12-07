@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Rose</string>
+    <string name="accessibility_description">Rose читает экран WhatsApp, ВКонтакте и Telegram, чтобы по твоей голосовой команде открыть чат, напечатать и отправить сообщение. Без команды ничего не делает и в другие приложения не лезет.</string>
 </resources>
