@@ -1,0 +1,98 @@
+package com.rose.assistant.voice
+
+import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
+
+class Speaker(context: Context) {
+
+    var onDone: (() -> Unit)? = null
+
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var pending: String? = null
+    private var currentVoiceName: String = ""
+
+    private val progress = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) = Unit
+
+        override fun onDone(utteranceId: String?) {
+            onDone?.invoke()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) {
+            onDone?.invoke()
+        }
+
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            onDone?.invoke()
+        }
+    }
+
+    init {
+        tts = TextToSpeech(context.applicationContext) { status ->
+            val engine = tts ?: return@TextToSpeech
+            if (status == TextToSpeech.SUCCESS) {
+                ready = true
+                engine.language = Locale.forLanguageTag("ru-RU")
+                engine.setOnUtteranceProgressListener(progress)
+                applyVoice(engine)
+                pending?.let { text ->
+                    pending = null
+                    speak(text)
+                }
+            } else {
+                // Голос недоступен: отпускаем вьюмодель, чтобы она не залипла в статусе "говорю".
+                onDone?.invoke()
+            }
+        }
+    }
+
+    fun setVoiceName(name: String) {
+        if (name == currentVoiceName) return
+        currentVoiceName = name
+        tts?.let(::applyVoice)
+    }
+
+    fun speak(text: String) {
+        val clean = cleanForSpeech(text)
+        if (clean.isBlank()) return
+        val engine = tts
+        if (engine == null || !ready) {
+            pending = clean
+            return
+        }
+        engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "rose-${System.currentTimeMillis()}")
+    }
+
+    fun stop() {
+        pending = null
+        tts?.stop()
+    }
+
+    fun shutdown() {
+        pending = null
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        ready = false
+    }
+
+    private fun applyVoice(engine: TextToSpeech) {
+        val voice = currentVoiceName
+            .takeIf { it.isNotBlank() }
+            ?.let { name -> engine.voices?.firstOrNull { it.name == name } }
+        if (voice != null) {
+            engine.voice = voice
+        }
+    }
+
+    private fun cleanForSpeech(text: String): String =
+        text
+            .replace("**", "")
+            .replace(Regex("[`*_#>]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+}

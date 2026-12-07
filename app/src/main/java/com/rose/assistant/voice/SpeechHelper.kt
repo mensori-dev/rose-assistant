@@ -1,0 +1,115 @@
+package com.rose.assistant.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+
+class SpeechHelper(
+    private val context: Context,
+    private val onPartial: (String) -> Unit,
+    private val onResult: (String) -> Unit,
+    private val onError: (String) -> Unit,
+    private val onFinished: () -> Unit,
+) {
+
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+
+    fun start() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            onError("На телефоне нечем распознавать речь. Проверь приложение Google.")
+            return
+        }
+        if (recognizer == null) {
+            recognizer = createRecognizer()
+        }
+        listening = true
+        recognizer?.startListening(recognizerIntent())
+    }
+
+    fun stop() {
+        if (!listening) return
+        recognizer?.stopListening()
+    }
+
+    fun destroy() {
+        listening = false
+        recognizer?.destroy()
+        recognizer = null
+    }
+
+    private fun recognizerIntent(): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+    private fun createRecognizer(): SpeechRecognizer =
+        SpeechRecognizer.createSpeechRecognizer(context).apply {
+            setRecognitionListener(object : RecognitionListener {
+
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+
+                override fun onBeginningOfSpeech() = Unit
+
+                override fun onRmsChanged(rmsdB: Float) = Unit
+
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                override fun onEndOfSpeech() = Unit
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.let(onPartial)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    val text = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (text.isNotBlank()) {
+                        onResult(text)
+                    } else {
+                        onError("Не расслышала. Нажми микрофон и попробуй ещё.")
+                    }
+                    onFinished()
+                }
+
+                override fun onError(error: Int) {
+                    listening = false
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> onError("Не расслышала. Нажми микрофон и попробуй ещё.")
+
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            onError("Нет доступа к микрофону. Разреши его в настройках.")
+
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                        -> onError("Для распознавания нужен интернет, а связи нет.")
+
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                            onError("Распознаватель занят, подожди секунду.")
+
+                        SpeechRecognizer.ERROR_CLIENT -> Unit
+
+                        else -> onError("Не получилось распознать речь (код $error).")
+                    }
+                    onFinished()
+                }
+            })
+        }
+}

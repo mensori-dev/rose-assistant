@@ -1,0 +1,396 @@
+package com.rose.assistant.ui
+
+import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rose.assistant.api.ChatClient
+import com.rose.assistant.api.ChatMessage
+import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.ui.theme.RoseBackgroundBrush
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(
+    settings: RoseSettings,
+    onSave: (RoseSettings) -> Unit,
+    onBack: () -> Unit,
+) {
+    var apiUrl by remember { mutableStateOf(settings.apiUrl) }
+    var apiKey by remember { mutableStateOf(settings.apiKey) }
+    var model by remember { mutableStateOf(settings.model) }
+    var personality by remember { mutableStateOf(settings.personality) }
+    var voiceName by remember { mutableStateOf(settings.voiceName) }
+    var keyVisible by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    val scope = rememberCoroutineScope()
+    val voices = rememberRuVoices()
+    val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("http")
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RoseBackgroundBrush),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Назад",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "Настройки",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+
+            SectionTitle("Мозги")
+
+            OutlinedTextField(
+                value = apiUrl,
+                onValueChange = {
+                    apiUrl = it
+                    saved = false
+                },
+                label = { Text("Адрес API") },
+                placeholder = { Text("https://openrouter.ai/api/v1") },
+                singleLine = true,
+                isError = urlBad,
+                supportingText = {
+                    if (urlBad) {
+                        Text("Адрес должен начинаться с http:// или https://")
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    saved = false
+                },
+                label = { Text("Ключ API") },
+                singleLine = true,
+                visualTransformation = if (keyVisible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Next,
+                ),
+                trailingIcon = {
+                    IconButton(onClick = { keyVisible = !keyVisible }) {
+                        Icon(
+                            imageVector = if (keyVisible) {
+                                Icons.Filled.VisibilityOff
+                            } else {
+                                Icons.Filled.Visibility
+                            },
+                            contentDescription = if (keyVisible) "Скрыть ключ" else "Показать ключ",
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = model,
+                onValueChange = {
+                    model = it
+                    saved = false
+                },
+                label = { Text("Модель") },
+                placeholder = { Text("например: deepseek/deepseek-chat") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            SectionTitle("Характер")
+
+            OutlinedTextField(
+                value = personality,
+                onValueChange = {
+                    personality = it
+                    saved = false
+                },
+                label = { Text("Кто такая Роуз") },
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            SectionTitle("Голос")
+
+            VoiceRow(
+                label = "Системный голос",
+                selected = voiceName.isBlank(),
+                onSelect = {
+                    voiceName = ""
+                    saved = false
+                },
+            )
+            voices.forEach { (name, label) ->
+                VoiceRow(
+                    label = label,
+                    selected = voiceName == name,
+                    onSelect = {
+                        voiceName = name
+                        saved = false
+                    },
+                )
+            }
+            if (voices.isEmpty()) {
+                Text(
+                    text = "Русские голоса не нашлись. Попробую ещё раз при следующем открытии.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            SectionTitle("Проверка")
+
+            Button(
+                onClick = {
+                    if (apiUrl.isBlank() || model.isBlank()) {
+                        testResult = "Заполни адрес API и модель."
+                        return@Button
+                    }
+                    testing = true
+                    testResult = null
+                    scope.launch {
+                        val draft = RoseSettings(
+                            apiUrl = apiUrl.trim(),
+                            apiKey = apiKey.trim(),
+                            model = model.trim(),
+                            personality = personality,
+                            voiceName = voiceName,
+                        )
+                        try {
+                            val reply = ChatClient().complete(
+                                settings = draft,
+                                history = listOf(
+                                    ChatMessage(
+                                        role = "user",
+                                        content = "Это проверка связи. Ответь одним коротким словом.",
+                                    ),
+                                ),
+                            )
+                            testResult = "Связь есть. Роуз ответила: $reply"
+                        } catch (e: Exception) {
+                            testResult = e.message ?: "Не получилось проверить связь."
+                        } finally {
+                            testing = false
+                        }
+                    }
+                },
+                enabled = !testing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            ) {
+                Text(if (testing) "Проверяю…" else "Проверить связь")
+            }
+
+            if (testResult != null) {
+                Text(
+                    text = testResult.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+
+            Button(
+                onClick = {
+                    onSave(
+                        RoseSettings(
+                            apiUrl = apiUrl,
+                            apiKey = apiKey,
+                            model = model,
+                            personality = personality,
+                            voiceName = voiceName,
+                        ),
+                    )
+                    saved = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+            ) {
+                Text("Сохранить")
+            }
+
+            if (saved) {
+                Text(
+                    text = "Сохранено. Можно возвращаться и говорить.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFE86A8A),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        letterSpacing = 2.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .border(
+                    width = 1.5.dp,
+                    color = if (selected) Color(0xFFE86A8A) else MaterialTheme.colorScheme.outline,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE86A8A)),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun rememberRuVoices(): List<Pair<String, String>> {
+    val context = LocalContext.current
+    var voices by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+
+    DisposableEffect(Unit) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val list = runCatching {
+                    engine?.voices
+                        ?.toList()
+                        .orEmpty()
+                        .filter { it.locale.language == "ru" }
+                        .map { voice -> voice.name to "${voice.locale.displayName} · ${voice.name}" }
+                        .distinctBy { it.first }
+                        .sortedBy { it.second }
+                }.getOrDefault(emptyList())
+                voices = list.take(14)
+            }
+        }
+        onDispose {
+            engine.shutdown()
+        }
+    }
+
+    return voices
+}

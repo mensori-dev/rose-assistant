@@ -1,0 +1,102 @@
+package com.rose.assistant.api
+
+import com.rose.assistant.data.RoseSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ChatMessage(val role: String, val content: String)
+
+class ChatException(message: String) : Exception(message)
+
+/**
+ * Клиент для любого OpenAI-совместимого эндпоинта:
+ * POST {url}/chat/completions с ключом в Authorization.
+ */
+class ChatClient {
+
+    suspend fun complete(settings: RoseSettings, history: List<ChatMessage>): String =
+        withContext(Dispatchers.IO) {
+            val rawUrl = settings.apiUrl.trim().trimEnd('/')
+            if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+                throw ChatException("Адрес API должен начинаться с http:// или https://")
+            }
+            val endpoint = if (rawUrl.endsWith("/chat/completions")) rawUrl else "$rawUrl/chat/completions"
+
+            val body = JSONObject().apply {
+                put("model", settings.model)
+                put("temperature", 0.8)
+                put("max_tokens", 700)
+                put(
+                    "messages",
+                    JSONArray().apply {
+                        put(JSONObject().put("role", "system").put("content", settings.personality))
+                        history.takeLast(24).forEach { message ->
+                            put(JSONObject().put("role", message.role).put("content", message.content))
+                        }
+                    },
+                )
+            }
+
+            val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
+                setRequestProperty("X-Title", "Rose")
+            }
+
+            try {
+                connection.outputStream.use { stream ->
+                    stream.write(body.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+                if (code !in 200..299) {
+                    val snippet = text.take(300).ifBlank { "пустой ответ" }
+                    throw ChatException(
+                        when (code) {
+                            401, 403 -> "Ключ не подошёл ($code). Проверь его в настройках."
+                            404 -> "Адрес или модель не найдены (404). Проверь URL и название модели."
+                            429 -> "Слишком много запросов (429). Подожди немного и повтори."
+                            in 500..599 -> "Сервер ответил ошибкой $code. Попробуй ещё раз."
+                            else -> "Ошибка $code: $snippet"
+                        },
+                    )
+                }
+
+                try {
+                    val choices = JSONObject(text).getJSONArray("choices")
+                    if (choices.length() == 0) throw ChatException("Модель вернула пустой ответ.")
+                    val reply = choices.getJSONObject(0)
+                        .getJSONObject("message")
+                        .optString("content")
+                        .trim()
+                    if (reply.isBlank()) throw ChatException("Модель вернула пустой ответ.")
+                    reply
+                } catch (e: JSONException) {
+                    throw ChatException("Сервер вернул ответ, который я не смогла разобрать.")
+                }
+            } catch (e: ChatException) {
+                throw e
+            } catch (e: java.net.SocketTimeoutException) {
+                throw ChatException("Не дождалась ответа, связь медленная. Попробуй ещё раз.")
+            } catch (e: IOException) {
+                throw ChatException("Нет связи с сервером. Проверь интернет и адрес API.")
+            } catch (e: IllegalArgumentException) {
+                throw ChatException("Некорректный адрес API. Проверь его в настройках.")
+            } finally {
+                connection.disconnect()
+            }
+        }
+}
