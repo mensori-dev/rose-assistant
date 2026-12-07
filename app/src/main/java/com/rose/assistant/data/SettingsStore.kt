@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 
 data class RoseSettings(
-    val apiUrl: String = "https://api.aitunnel.ru/v1",
+    val apiUrl: String = "https://api.z.ai/api/paas/v4",
     val apiKey: String = "",
-    val model: String = "gpt-4o-mini",
+    val model: String = "glm-4.7-flash",
     val personality: String = DEFAULT_PERSONALITY,
     val voiceName: String = "",
 ) {

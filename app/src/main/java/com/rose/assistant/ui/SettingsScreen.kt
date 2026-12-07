@@ -4,6 +4,8 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -114,6 +116,23 @@ fun SettingsScreen(
 
             SectionTitle("Мозги")
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                API_PRESETS.forEach { preset ->
+                    PresetChip(label = preset.label) {
+                        apiUrl = preset.url
+                        model = preset.model
+                        saved = false
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             OutlinedTextField(
                 value = apiUrl,
                 onValueChange = {
@@ -121,12 +140,13 @@ fun SettingsScreen(
                     saved = false
                 },
                 label = { Text("Адрес API") },
-                placeholder = { Text("https://api.aitunnel.ru/v1") },
+                placeholder = { Text("https://api.z.ai/api/paas/v4") },
                 singleLine = true,
                 isError = urlBad,
                 supportingText = {
-                    if (urlBad) {
-                        Text("Адрес должен начинаться с http:// или https://")
+                    when {
+                        urlBad -> Text("Адрес должен начинаться с http:// или https://")
+                        apiUrl.contains("ACCOUNT_ID") -> Text("Замени ACCOUNT_ID на свой Account ID из Cloudflare")
                     }
                 },
                 keyboardOptions = KeyboardOptions(
@@ -179,7 +199,7 @@ fun SettingsScreen(
                     saved = false
                 },
                 label = { Text("Модель") },
-                placeholder = { Text("например: gpt-4o-mini") },
+                placeholder = { Text("например: glm-4.7-flash") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
@@ -364,6 +384,33 @@ private fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
+}
+
+private data class ApiPreset(val label: String, val url: String, val model: String)
+
+private val API_PRESETS = listOf(
+    ApiPreset("Z.ai · бесплатно", "https://api.z.ai/api/paas/v4", "glm-4.7-flash"),
+    ApiPreset("AITUNNEL", "https://api.aitunnel.ru/v1", "gpt-4o-mini"),
+    ApiPreset(
+        "Cloudflare",
+        "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1",
+        "@cf/zai-org/glm-4.7-flash",
+    ),
+)
+
+@Composable
+private fun PresetChip(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }
 
 @Composable
