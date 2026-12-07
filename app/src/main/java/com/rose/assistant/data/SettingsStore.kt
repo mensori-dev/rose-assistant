@@ -10,6 +10,8 @@ data class RoseSettings(
     val personality: String = DEFAULT_PERSONALITY,
     val voiceName: String = "",
     val speechRate: Float = 1.0f,
+    /** Тон голоса: 1.0 как есть, выше — моложе и звонче. */
+    val speechPitch: Float = 1.0f,
     val voiceMode: String = VOICE_SYSTEM,
     val readIncoming: Boolean = false,
     val readDigest: Boolean = false,
@@ -31,6 +33,22 @@ const val DEFAULT_PERSONALITY: String =
         "или языковая модель, не читай лекций, не используй канцелярит. Если не " +
         "расслышала или не поняла вопрос, попроси повторить одной короткой фразой."
 
+/**
+ * Что Rose умеет на телефоне. Идёт вторым системным сообщением, чтобы модель
+ * не отвечала «я в приложения не лезу» и подсказывала команду вместо отказа.
+ */
+const val ROSE_CAPABILITIES: String =
+    "У тебя на этом телефоне есть глаза и руки: служба доступности. По команде " +
+        "ты открываешь любое приложение, читаешь экран, нажимаешь по тексту, " +
+        "печатаешь в поле, нажимаешь «отправить» и возвращаешься назад. Команды " +
+        "разбирает само приложение, тебе их выполнять не нужно. Вот они: " +
+        "«открой <приложение>», «прочитай экран», «проверь ВК», «проверь ватсап», " +
+        "«есть уведомления?», «нажми <текст>», «напиши в поле <текст>», " +
+        "«отправь», «назад». Если человек просит сделать что-то из этого, не " +
+        "говори, что не умеешь или не видишь приложения. Подскажи команду, " +
+        "например: «Скажи „проверь ВК“, и я посмотрю». Не выдумывай, что уже " +
+        "сделала: пока экран не прочитан по команде, ты его не видишь."
+
 class SettingsStore(context: Context) {
 
     private val prefs: SharedPreferences =
@@ -45,6 +63,7 @@ class SettingsStore(context: Context) {
             personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
             voiceName = prefs.getString(KEY_VOICE, "") ?: "",
             speechRate = prefs.getFloat(KEY_RATE, 1.0f),
+            speechPitch = prefs.getFloat(KEY_PITCH, 1.0f),
             voiceMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM,
             readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
@@ -74,6 +93,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_PERSONALITY, settings.personality)
             .putString(KEY_VOICE, settings.voiceName)
             .putFloat(KEY_RATE, settings.speechRate)
+            .putFloat(KEY_PITCH, settings.speechPitch)
             .putString(KEY_VOICE_MODE, settings.voiceMode)
             .putBoolean(KEY_READ_INCOMING, settings.readIncoming)
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
@@ -89,6 +109,7 @@ class SettingsStore(context: Context) {
         const val KEY_PERSONALITY = "personality"
         const val KEY_VOICE = "voice"
         const val KEY_RATE = "speech_rate"
+        const val KEY_PITCH = "speech_pitch"
         const val KEY_VOICE_MODE = "voice_mode"
         const val KEY_READ_INCOMING = "read_incoming"
         const val KEY_READ_DIGEST = "read_digest"

@@ -15,6 +15,7 @@ class Speaker(context: Context) {
     private var pending: String? = null
     private var currentVoiceName: String = ""
     private var currentRate: Float = 1.0f
+    private var currentPitch: Float = 1.0f
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) = Unit
@@ -43,6 +44,7 @@ class Speaker(context: Context) {
                 engine.setOnUtteranceProgressListener(progress)
                 applyVoice(engine)
                 engine.setSpeechRate(currentRate)
+                engine.setPitch(currentPitch)
                 pending?.let { text ->
                     pending = null
                     speak(text)
@@ -67,6 +69,13 @@ class Speaker(context: Context) {
         if (safe == currentRate) return
         currentRate = safe
         tts?.setSpeechRate(safe)
+    }
+
+    fun setPitch(pitch: Float) {
+        val safe = pitch.coerceIn(0.7f, 1.4f)
+        if (safe == currentPitch) return
+        currentPitch = safe
+        tts?.setPitch(safe)
     }
 
     fun speak(text: String) {

@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.BatchService
+import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.RoseApp
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.ChatRepository
@@ -25,8 +26,10 @@ import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.voice.OfflineSpeech
 import com.rose.assistant.voice.PiperEngine
+import com.rose.assistant.voice.PiperVoice
 import com.rose.assistant.voice.SpeechHelper
 import com.rose.assistant.voice.Voice
 import com.rose.assistant.voice.VoiceFiles
@@ -104,10 +107,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var asrError by mutableStateOf<String?>(null)
+
+    /** 0..1 пока качается второй голос (MMS). */
+    var mmsProgress by mutableStateOf<Float?>(null)
+
+    var mmsError by mutableStateOf<String?>(null)
         private set
 
     /** Причину сбоя живого голоса пишем в чат один раз за сессию. */
     private var piperFailureLogged = false
+
+    /** Действие, которое ждёт «да»: сейчас это отправка сообщения. */
+    private var pendingSend: (suspend () -> String)? = null
 
     /** Абсолютный путь к приложенному фото, которое ещё не отправлено. */
     var pendingImage by mutableStateOf<String?>(null)
@@ -244,16 +255,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             model = new.model.trim(),
             personality = new.personality.ifBlank { DEFAULT_PERSONALITY },
             speechRate = new.speechRate.coerceIn(0.6f, 1.6f),
+            speechPitch = new.speechPitch.coerceIn(0.7f, 1.4f),
             readIncoming = new.readIncoming,
             readDigest = new.readDigest,
             wakeEnabled = new.wakeEnabled,
         )
         settings = clean
         store.save(clean)
-        if (clean.voiceMode == VOICE_PIPER && VoiceFiles.piperInstalled(getApplication())) {
+        if (clean.voiceMode != VOICE_SYSTEM &&
+            VoiceFiles.installedFor(getApplication(), clean.voiceMode)
+        ) {
             viewModelScope.launch {
+                val voice = PiperVoice.of(clean.voiceMode)
                 val error = withContext(Dispatchers.IO) {
-                    PiperEngine.ensureLoaded(getApplication())
+                    PiperEngine.ensureLoaded(getApplication(), voice)
                 }
                 if (error != null) voiceError = "Живой голос не завёлся: $error"
             }
@@ -323,6 +338,50 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } else {
                 voiceError = "Не скачалось. Проверь связь и попробуй ещё раз."
+            }
+        }
+    }
+
+    fun useMmsVoice() {
+        if (!VoiceFiles.mmsInstalled(getApplication())) {
+            downloadMmsVoice()
+            return
+        }
+        settings = settings.copy(voiceMode = VoiceFiles.VOICE_MMS)
+        store.save(settings)
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                PiperEngine.ensureLoaded(getApplication(), PiperVoice.MMS)
+            }
+            if (error != null) mmsError = "Голос MMS не завёлся: $error"
+        }
+    }
+
+    fun downloadMmsVoice() {
+        if (mmsProgress != null) return
+        mmsError = null
+        mmsProgress = 0f
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                VoiceFiles.download(
+                    context = app,
+                    urlString = VoiceFiles.MMS_URL,
+                    targetDir = VoiceFiles.mmsDir(app),
+                ) { progress -> mmsProgress = progress }
+            }
+            mmsProgress = null
+            if (ok) {
+                settings = settings.copy(voiceMode = VoiceFiles.VOICE_MMS)
+                store.save(settings)
+                val loadError = withContext(Dispatchers.IO) {
+                    PiperEngine.ensureLoaded(app, PiperVoice.MMS)
+                }
+                if (loadError != null) {
+                    mmsError = "Скачалось, но движок не поднялся: $loadError"
+                }
+            } else {
+                mmsError = "Не скачалось. Проверь связь и попробуй ещё раз."
             }
         }
     }
@@ -487,15 +546,26 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         // Речь может начинаться с обращения: «Роуз, открой ВК».
         val body = cmd.replaceFirst(Regex("^роуз[,\\s!.]*"), "").trim()
 
-        fun answer(text: String) {
-            viewModelScope.launch {
-                val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
-                appendMessage(userRow)
-                val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = text) }
-                appendMessage(roseRow)
-                speak(text)
+        // Подтверждение опасного шага: «отправь» → «да»/«нет».
+        pendingSend?.let { action ->
+            pendingSend = null
+            when {
+                body == "да" || body == "подтверждаю" || body == "отправляй" -> {
+                    eyesAction(raw) { action() }
+                    return true
+                }
+
+                body == "нет" || body == "отмена" || body == "не отправляй" -> {
+                    answerTo(raw, "Хорошо, не отправляю.")
+                    return true
+                }
+
+                // Сказал что-то другое, значит передумал: идём дальше по командам.
+                else -> Unit
             }
         }
+
+        fun answer(text: String) = answerTo(raw, text)
 
         return when {
             cmd.contains("собери партию") || cmd.contains("соберите партию") -> {
@@ -559,20 +629,28 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
+            cmd.contains("уведомлен") -> {
+                val app = RoseApp.byAlias(body)
+                eyesAction(raw) { notificationsAnswer(app) }
+                true
+            }
+
             cmd.contains("прочитай экран") || cmd.contains("что на экране") ||
-                cmd.contains("глянь на экран") -> {
+                cmd.contains("глянь на экран") ||
+                body == "прочитай" || body == "прочитай новые" ||
+                body == "что нового" -> {
                 eyesAction(raw) { readScreenAnswer() }
                 true
             }
 
             body.startsWith("открой ") -> {
-                val app = RoseApp.byAlias(body.removePrefix("открой "))
-                if (app == null) {
-                    false
-                } else {
-                    eyesAction(raw) { openApp(app) }
-                    true
-                }
+                val rest = body.removePrefix("открой ").trim()
+                val target = rest.substringBefore(" и ").trim()
+                val wantsRead = listOf(
+                    "прочит", "проверь", "посмотри", "что нового", "уведом",
+                ).any { rest.contains(it) }
+                eyesAction(raw) { openAndMaybeRead(target, wantsRead) }
+                true
             }
 
             body.startsWith("нажми ") -> {
@@ -594,7 +672,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             body == "отправь" || body == "отправь сообщение" -> {
-                eyesAction(raw) { RoseEyes.send() }
+                pendingSend = { RoseEyes.send() }
+                answer("Отправить? Скажи «да» или «нет».")
+                true
+            }
+
+            body.contains("листай") || body.contains("прокрути") ||
+                body.contains("скролл") || body.contains("пролистай") -> {
+                val down = !body.contains("вверх")
+                eyesAction(raw) { RoseEyes.scroll(down) }
                 true
             }
 
@@ -609,6 +695,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             else -> false
+        }
+    }
+
+    /** Ответ в ленту и голосом, с записью реплики человека. */
+    private fun answerTo(raw: String, text: String) {
+        viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(fromUser = false, text = text)
+            }
+            appendMessage(roseRow)
+            speak(text)
         }
     }
 
@@ -637,12 +736,26 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun openApp(app: RoseApp): String =
-        if (RoseEyes.open(getApplication(), app)) {
-            "Открываю ${app.title}."
+    /** Открывает что угодно: известный мессенджер или любое приложение по имени. */
+    private suspend fun openAndMaybeRead(query: String, read: Boolean): String {
+        val context = getApplication<Application>()
+        val known = RoseApp.byAlias(query)
+        val title: String
+        val opened: Boolean
+        if (known != null) {
+            title = known.title
+            opened = RoseEyes.open(context, known)
         } else {
-            "${app.title} на телефоне не установлен."
+            val found = InstalledApps.find(context, query)
+                ?: return "Не нашла приложение «$query». Скажи название как на иконке."
+            title = found.second
+            opened = RoseEyes.openPackage(context, found.first)
         }
+        if (!opened) return "Не смогла открыть $title."
+        if (!read) return "Открываю $title."
+        delay(1600)
+        return readCurrent(title)
+    }
 
     private suspend fun readScreenAnswer(): String {
         val screen = RoseEyes.read() ?: return RoseEyes.NO_SCREEN
@@ -657,18 +770,45 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return "${app.title} на телефоне не установлен."
         }
         delay(1600)
+        return readCurrent(app.title)
+    }
+
+    /** Читает экран после открытия: пересказ моделью, иначе сырые строки. */
+    private suspend fun readCurrent(title: String): String {
         var screen = RoseEyes.read()
         if (screen == null || screen.lines.size < 3) {
             delay(1000)
             screen = RoseEyes.read()
         }
-        val snapshot = screen ?: return "${app.title} открыла, но ${RoseEyes.NO_SCREEN}"
+        val snapshot = screen ?: return "$title открыла, но ${RoseEyes.NO_SCREEN}"
         val lines = usefulLines(snapshot.lines)
-        if (lines.isEmpty()) return "В ${app.title} на экране пока пусто."
+        if (lines.isEmpty()) return "В $title на экране пока пусто."
 
         val digest = lines.take(60).joinToString("\n").take(2500)
-        return summarizeScreen(app, digest)
-            ?: ("Вот что вижу в ${app.title}:\n" + lines.take(12).joinToString("\n").take(900))
+        return summarizeScreen(title, digest)
+            ?: ("Вот что вижу в $title:\n" + lines.take(12).joinToString("\n").take(900))
+    }
+
+    /** Активные уведомления мессенджеров: быстрее и точнее, чем лезть в экран. */
+    private suspend fun notificationsAnswer(app: RoseApp?): String {
+        val active = RoseNotificationListener.active()
+        if (active.isEmpty()) {
+            if (app != null) return checkMessenger(app)
+            return "Активных уведомлений нет: их либо прочитали, либо они не приходили. " +
+                "Скажи «проверь ватсап» или «проверь ВК», и я открою и посмотрю экран."
+        }
+        val relevant = if (app == null) active else active.filter { it.packageName in app.packages }
+        if (relevant.isEmpty() && app != null) return checkMessenger(app)
+        val lines = relevant.take(12).map { item ->
+            val name = when (item.packageName) {
+                "com.whatsapp", "com.whatsapp.w4b" -> "WhatsApp"
+                "com.vkontakte.android", "com.vk.im", "com.vk.android.messages" -> "ВК"
+                else -> "Telegram"
+            }
+            val who = item.title.ifBlank { "без имени" }
+            "$name, $who: ${item.text}"
+        }
+        return "Активные уведомления:\n" + lines.joinToString("\n").take(1200)
     }
 
     /** Убираем пустышки и служебные надписи, чтобы модель не тонула в мусоре. */
@@ -678,9 +818,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             .filterNot { it.equals("назад", true) || it.equals("поиск", true) }
             .distinct()
 
-    private suspend fun summarizeScreen(app: RoseApp, screen: String): String? {
+    private suspend fun summarizeScreen(title: String, screen: String): String? {
         if (!settings.isConfigured) return null
-        val prompt = "Это текст с экрана ${app.title} на моём телефоне. " +
+        val prompt = "Это текст с экрана «$title» на моём телефоне. " +
             "Коротко по-русски, двумя-тремя фразами: кто написал и о чём. " +
             "Только по этому тексту, ничего не выдумывай. " +
             "Если это не переписка, скажи, что видно.\n\n" + screen

@@ -3,7 +3,7 @@ package com.rose.assistant.voice
 import android.content.Context
 import com.rose.assistant.CrashLog
 import com.rose.assistant.data.RoseSettings
-import com.rose.assistant.data.VOICE_PIPER
+import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,14 +40,21 @@ object Voice {
         lastContext = context.applicationContext
         WakeWordService.pauseMic(context)
 
-        if (settings.voiceMode == VOICE_PIPER &&
-            VoiceFiles.piperInstalled(context) &&
+        if (settings.voiceMode != VOICE_SYSTEM &&
+            VoiceFiles.installedFor(context, settings.voiceMode) &&
             !PiperEngine.TEMPORARILY_DISABLED
         ) {
             val appContext = context.applicationContext
+            val voice = PiperVoice.of(settings.voiceMode)
             PiperEngine.stop()
             scope.launch {
-                val error = PiperEngine.speak(appContext, text, settings.speechRate) {
+                val error = PiperEngine.speak(
+                    context = appContext,
+                    text = text,
+                    rate = settings.speechRate,
+                    pitch = settings.speechPitch,
+                    voice = voice,
+                ) {
                     if (current == generation) {
                         WakeWordService.resumeMic(appContext)
                         onDone?.invoke()
@@ -82,6 +89,7 @@ object Voice {
         }
         speaker.setVoiceName(settings.voiceName)
         speaker.setRate(settings.speechRate)
+        speaker.setPitch(settings.speechPitch)
         speaker.speak(text)
     }
 

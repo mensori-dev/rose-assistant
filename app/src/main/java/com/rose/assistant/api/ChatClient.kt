@@ -56,6 +56,11 @@ class ChatClient {
                     "messages",
                     JSONArray().apply {
                         put(JSONObject().put("role", "system").put("content", settings.personality))
+                        put(
+                            JSONObject()
+                                .put("role", "system")
+                                .put("content", com.rose.assistant.data.ROSE_CAPABILITIES),
+                        )
                         history.takeLast(24).forEach { message ->
                             val image = message.imageBase64
                             val content = if (image != null) {

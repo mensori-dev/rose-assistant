@@ -95,6 +95,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     var personality by remember { mutableStateOf(settings.personality) }
     var voiceName by remember { mutableStateOf(settings.voiceName) }
     var speechRate by remember { mutableStateOf(settings.speechRate) }
+    var speechPitch by remember { mutableStateOf(settings.speechPitch) }
     var keyVisible by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var showSystemVoices by remember { mutableStateOf(false) }
@@ -108,6 +109,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val voices = rememberRuVoices()
     val context = LocalContext.current
     val piperReady = VoiceFiles.piperInstalled(context)
+    val mmsReady = VoiceFiles.mmsInstalled(context)
     val kwsReady = VoiceFiles.kwsInstalled(context)
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
@@ -324,7 +326,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             } else {
                 VoiceRow(
-                    label = if (piperReady) "Rose, живой голос (Ирина)" else "Rose, живой голос",
+                    label = if (piperReady) "Rose, живой голос (Ирина)" else "Ирина, не скачана",
                     selected = settings.voiceMode == VOICE_PIPER,
                     onSelect = {
                         if (piperReady) vm.usePiperVoice() else vm.downloadPiperVoice()
@@ -340,9 +342,9 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     ) {
                         Text(
                             text = if (progress != null) {
-                                "Скачиваю: ${(progress * 100).toInt()}%"
+                                "Скачиваю Ирину: ${(progress * 100).toInt()}%"
                             } else {
-                                "Не скачан, весит около 60 МБ"
+                                "Не скачана, весит около 60 МБ"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -360,13 +362,45 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(horizontal = 8.dp),
                         )
                     }
-                } else if (settings.voiceMode == VOICE_PIPER) {
-                    Text(
-                        text = "Работает на телефоне без интернета.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                    )
+                }
+
+                VoiceRow(
+                    label = if (mmsReady) "Rose, голос MMS" else "MMS, не скачан",
+                    selected = settings.voiceMode == VoiceFiles.VOICE_MMS,
+                    onSelect = {
+                        if (mmsReady) vm.useMmsVoice() else vm.downloadMmsVoice()
+                    },
+                )
+                if (!mmsReady) {
+                    val progress = vm.mmsProgress
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (progress != null) {
+                                "Скачиваю MMS: ${(progress * 100).toInt()}%"
+                            } else {
+                                "Не скачан, весит около 100 МБ. Другой тембр, тоже без интернета."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (progress == null) {
+                            TextButton(onClick = vm::downloadMmsVoice) { Text("Скачать") }
+                        }
+                    }
+                    vm.mmsError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
                 }
             }
 
@@ -437,21 +471,58 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Тон",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = speechPitch,
+                    onValueChange = {
+                        speechPitch = it
+                        saved = false
+                    },
+                    valueRange = 0.85f..1.3f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+                Text(
+                    text = String.format(Locale.US, "%.2f×", speechPitch),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = {
+                    speechPitch = 1.12f
+                    speechRate = 1.08f
+                    saved = false
+                },
+            ) {
+                Text("Пресет «молодая»: тон 1.12, скорость 1.08")
+            }
+
             TextButton(
                 onClick = {
                     vm.previewVoice(
                         settings.copy(
                             voiceName = voiceName,
                             speechRate = speechRate,
+                            speechPitch = speechPitch,
                         ),
                     )
                 },
             ) {
                 Text(
-                    if (settings.voiceMode == VOICE_PIPER) {
-                        "Послушать живой голос"
-                    } else {
-                        "Послушать системный голос"
+                    when (settings.voiceMode) {
+                        VOICE_PIPER -> "Послушать Ирину"
+                        VoiceFiles.VOICE_MMS -> "Послушать MMS"
+                        else -> "Послушать системный голос"
                     },
                 )
             }
@@ -698,6 +769,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                             personality = personality,
                             voiceName = voiceName,
                             speechRate = speechRate,
+                            speechPitch = speechPitch,
                             voiceMode = settings.voiceMode,
                             readIncoming = settings.readIncoming,
                             readDigest = settings.readDigest,

@@ -32,6 +32,16 @@ class RoseNotificationListener : NotificationListenerService() {
     private val client = ChatClient()
     private val prefs by lazy { getSharedPreferences("rose_inbox", MODE_PRIVATE) }
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instance = this
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val packageName = sbn.packageName ?: return
         val channel = when (packageName) {
@@ -283,12 +293,54 @@ class RoseNotificationListener : NotificationListenerService() {
     private fun idFor(leadId: Long): Int = (9000 + leadId).toInt()
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         scope.cancel()
         super.onDestroy()
     }
 
-    private companion object {
-        const val KEY_LAST_SIGNATURE = "last_signature"
-        const val KEY_LAST_AT = "last_at"
+    companion object {
+        /** Последние активные уведомления мессенджеров: для «есть уведомления?». */
+        data class Active(val packageName: String, val title: String, val text: String)
+
+        @Volatile
+        private var instance: RoseNotificationListener? = null
+
+        private val KNOWN = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.vk.im",
+            "com.vk.android.messages",
+            "com.vkontakte.android",
+            "org.telegram.messenger",
+        )
+
+        fun active(): List<Active> {
+            val service = instance ?: return emptyList()
+            val posted = runCatching { service.activeNotifications }.getOrNull()
+                ?: return emptyList()
+            return posted.asSequence()
+                .filter { it.packageName in KNOWN }
+                .filter { sbn ->
+                    val flags = sbn.notification?.flags ?: 0
+                    flags and Notification.FLAG_GROUP_SUMMARY == 0
+                }
+                .mapNotNull { sbn ->
+                    val extras = sbn.notification?.extras ?: return@mapNotNull null
+                    val title = extras.getCharSequence(Notification.EXTRA_TITLE)
+                        ?.toString()?.trim().orEmpty()
+                    val text = extras.getCharSequence(Notification.EXTRA_TEXT)
+                        ?.toString()?.trim().orEmpty()
+                    if (title.isBlank() && text.isBlank()) {
+                        null
+                    } else {
+                        Active(sbn.packageName, title, text)
+                    }
+                }
+                .distinctBy { it.title to it.text }
+                .toList()
+        }
+
+        private const val KEY_LAST_SIGNATURE = "last_signature"
+        private const val KEY_LAST_AT = "last_at"
     }
 }

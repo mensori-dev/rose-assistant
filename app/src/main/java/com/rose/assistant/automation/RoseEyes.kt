@@ -1,9 +1,11 @@
 package com.rose.assistant.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
 import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
@@ -70,8 +72,7 @@ object RoseEyes {
     const val NO_SCREEN =
         "Экран не читается: похоже, приложение ещё грузится или окно закрыто."
 
-    const val NOT_ALLOWED =
-        "Руками работаю только в WhatsApp, ВКонтакте и Telegram. Сюда не лезу."
+    const val BROKEN = "Не получилось: экран не отвечает."
 
     @Volatile
     private var connected: RoseAccessibilityService? = null
@@ -105,12 +106,24 @@ object RoseEyes {
 
     /** Открывает приложение, если оно установлено. */
     suspend fun open(context: Context, app: RoseApp): Boolean = withContext(Dispatchers.Main) {
-        val pm = context.packageManager
-        val intent = app.packages.asSequence()
-            .mapNotNull { runCatching { pm.getLaunchIntentForPackage(it) }.getOrNull() }
-            .firstOrNull() ?: return@withContext false
+        app.packages.asSequence()
+            .mapNotNull { pkg -> launchIntent(context, pkg) }
+            .firstOrNull()?.let { intent -> start(context, intent) } ?: false
+    }
+
+    /** Открывает любое приложение по имени пакета. */
+    suspend fun openPackage(context: Context, packageName: String): Boolean =
+        withContext(Dispatchers.Main) {
+            val intent = launchIntent(context, packageName) ?: return@withContext false
+            start(context, intent)
+        }
+
+    private fun launchIntent(context: Context, packageName: String): Intent? =
+        runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }.getOrNull()
+
+    private fun start(context: Context, intent: Intent): Boolean {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }.isSuccess
+        return runCatching { context.startActivity(intent) }.isSuccess
     }
 
     /** Читает то, что сейчас на экране, сверху вниз. */
@@ -149,7 +162,6 @@ object RoseEyes {
     suspend fun type(text: String): String = onMain {
         val service = connected ?: return@onMain NO_ACCESS
         val root = service.rootInActiveWindow ?: return@onMain NO_SCREEN
-        if (!allowed(root)) return@onMain NOT_ALLOWED
         if (text.isBlank()) return@onMain "Нечего печатать."
 
         val fields = ArrayList<AccessibilityNodeInfo>()
@@ -175,7 +187,6 @@ object RoseEyes {
     suspend fun send(): String = onMain {
         val service = connected ?: return@onMain NO_ACCESS
         val root = service.rootInActiveWindow ?: return@onMain NO_SCREEN
-        if (!allowed(root)) return@onMain NOT_ALLOWED
 
         val found = ArrayList<AccessibilityNodeInfo>()
         find(root, found) { node ->
@@ -204,15 +215,31 @@ object RoseEyes {
         }
     }
 
+    /** Листает экран свайпом: вниз — дальше по списку. */
+    suspend fun scroll(down: Boolean): String = onMain {
+        val service = connected ?: return@onMain NO_ACCESS
+        val metrics = service.resources.displayMetrics
+        val x = metrics.widthPixels / 2f
+        val fromY = metrics.heightPixels * if (down) 0.72f else 0.3f
+        val toY = metrics.heightPixels * if (down) 0.3f else 0.72f
+        val path = Path().apply {
+            moveTo(x, fromY)
+            lineTo(x, toY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 320))
+            .build()
+        if (service.dispatchGesture(gesture, null, null)) {
+            if (down) "Листаю вниз." else "Листаю вверх."
+        } else {
+            BROKEN
+        }
+    }
+
     // --- внутреннее ---
 
     private suspend fun <T> onMain(block: () -> T): T = withContext(Dispatchers.Main) {
         block()
-    }
-
-    private fun allowed(root: AccessibilityNodeInfo): Boolean {
-        val pkg = root.packageName?.toString().orEmpty()
-        return RoseApp.entries.any { pkg in it.packages }
     }
 
     private fun walk(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
@@ -269,4 +296,79 @@ object RoseEyes {
     private fun label(node: AccessibilityNodeInfo): String =
         node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ?: node.contentDescription?.toString()?.trim().orEmpty()
+}
+
+/**
+ * Поиск установленных приложений по названию: «ютуб», «калькулятор», «банк».
+ * Список кэшируется до перезапуска, его хватает на все команды.
+ */
+object InstalledApps {
+
+    private var cache: List<Pair<String, String>>? = null
+
+    fun find(context: Context, query: String): Pair<String, String>? {
+        val needle = normalize(query)
+        if (needle.isBlank()) return null
+        val apps = all(context)
+        val alternatives = aliases[needle].orEmpty().map(::normalize)
+
+        fun matches(label: String): Boolean {
+            val name = normalize(label)
+            return name == needle || name.startsWith(needle) || name.contains(needle) ||
+                alternatives.any { alt -> name == alt || name.startsWith(alt) || name.contains(alt) }
+        }
+
+        apps.firstOrNull { matches(it.second) }?.let { return it }
+        return null
+    }
+
+    fun all(context: Context): List<Pair<String, String>> {
+        cache?.let { return it }
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = runCatching { pm.queryIntentActivities(intent, 0) }
+            .getOrDefault(emptyList())
+        val apps = resolved.mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            val label = runCatching { info.loadLabel(pm).toString() }.getOrNull() ?: pkg
+            pkg to label
+        }.distinctBy { it.first }
+        cache = apps
+        return apps
+    }
+
+    private fun normalize(value: String): String =
+        value.lowercase(Locale.ROOT).replace(Regex("[^а-яёa-z0-9]"), "")
+
+    /** Русское название → латинская часть имени пакета или ярлыка. */
+    private val aliases = mapOf(
+        "ютуб" to listOf("youtube"),
+        "тикток" to listOf("tiktok"),
+        "инстаграм" to listOf("instagram"),
+        "телеграм" to listOf("telegram"),
+        "ватсап" to listOf("whatsapp"),
+        "вк" to listOf("vkontakte", "vk"),
+        "гугл" to listOf("google"),
+        "карты" to listOf("maps", "карты"),
+        "камера" to listOf("camera", "камера"),
+        "галерея" to listOf("photos", "gallery", "галерея"),
+        "калькулятор" to listOf("calculator", "калькулятор"),
+        "будильник" to listOf("clock", "будильник", "часы"),
+        "настройки" to listOf("settings", "настройки"),
+        "календарь" to listOf("calendar", "календарь"),
+        "почта" to listOf("gmail", "почта"),
+        "браузер" to listOf("chrome", "browser"),
+        "музыка" to listOf("music", "музыка"),
+        "дискорд" to listOf("discord"),
+        "спотифай" to listOf("spotify"),
+        "нетфликс" to listOf("netflix"),
+        "озон" to listOf("ozon"),
+        "вайлдберриз" to listOf("wildberries"),
+        "сбер" to listOf("sberbank", "сбер"),
+        "тинькофф" to listOf("tinkoff", "тинькофф"),
+        "госуслуги" to listOf("gosuslugi", "госуслуги"),
+        "яндекс" to listOf("yandex", "яндекс"),
+        "такси" to listOf("такси", "go"),
+        "погода" to listOf("weather", "погода"),
+    )
 }
