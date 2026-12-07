@@ -121,7 +121,7 @@ fun SettingsScreen(
                     saved = false
                 },
                 label = { Text("Адрес API") },
-                placeholder = { Text("https://openrouter.ai/api/v1") },
+                placeholder = { Text("https://api.aitunnel.ru/v1") },
                 singleLine = true,
                 isError = urlBad,
                 supportingText = {
@@ -179,7 +179,7 @@ fun SettingsScreen(
                     saved = false
                 },
                 label = { Text("Модель") },
-                placeholder = { Text("например: deepseek/deepseek-chat") },
+                placeholder = { Text("например: gpt-4o-mini") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
