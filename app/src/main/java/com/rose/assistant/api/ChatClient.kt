@@ -31,7 +31,12 @@ class ChatClient {
             val body = JSONObject().apply {
                 put("model", settings.model)
                 put("temperature", 0.8)
-                put("max_tokens", 700)
+                put("max_tokens", 1000)
+                // GLM на z.ai по умолчанию "думает" перед ответом: для голосового
+                // ассистента это лишние секунды и токены, поэтому глушим.
+                if (endpoint.contains("z.ai")) {
+                    put("thinking", JSONObject().put("type", "disabled"))
+                }
                 put(
                     "messages",
                     JSONArray().apply {
