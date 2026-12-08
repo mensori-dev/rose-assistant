@@ -9,7 +9,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,34 +24,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
+import com.rose.assistant.data.local.SalesCounts
+import com.rose.assistant.ui.settings.ScenariosScreen
 import com.rose.assistant.ui.settings.SettingsHubScreen
+import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
-enum class RoseScreen {
-    CHAT,
-    WORK,
-    LEADS,
-    BATCH,
-    REPORTS,
-    SETTINGS,
-}
+private enum class WorkSection { HUB, LEADS, BATCH, REPORTS }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoseApp(
     wakeTick: Int = 0,
     vm: RoseViewModel = viewModel(),
     sales: SalesViewModel = viewModel(),
 ) {
-    var screen by rememberSaveable { mutableStateOf(RoseScreen.CHAT) }
+    var tab by rememberSaveable { mutableStateOf(RoseTab.CHAT) }
+    var workSection by rememberSaveable { mutableStateOf(WorkSection.HUB) }
+    val imeVisible = WindowInsets.isImeVisible
 
     // Позвали словом «Роуз»: открываем чат и сразу слушаем.
     LaunchedEffect(wakeTick) {
         if (wakeTick > 0) {
-            screen = RoseScreen.CHAT
+            tab = RoseTab.CHAT
             vm.closeSettings()
             vm.onWake()
         }
@@ -58,25 +65,126 @@ fun RoseApp(
 
     // Настройки могут открыться сами, например когда не заполнен ключ.
     LaunchedEffect(vm.showSettings) {
-        if (vm.showSettings && screen != RoseScreen.SETTINGS) {
-            screen = RoseScreen.SETTINGS
+        if (vm.showSettings && tab != RoseTab.MORE) {
+            tab = RoseTab.MORE
         }
     }
 
-    BackHandler(enabled = screen != RoseScreen.CHAT) {
-        when (screen) {
-            RoseScreen.SETTINGS -> {
+    BackHandler(
+        enabled = tab != RoseTab.CHAT || (tab == RoseTab.WORK && workSection != WorkSection.HUB),
+    ) {
+        when {
+            tab == RoseTab.MORE -> {
                 vm.closeSettings()
-                screen = RoseScreen.CHAT
+                tab = RoseTab.CHAT
             }
-            RoseScreen.LEADS, RoseScreen.BATCH, RoseScreen.REPORTS -> screen = RoseScreen.WORK
-            RoseScreen.WORK -> screen = RoseScreen.CHAT
-            RoseScreen.CHAT -> Unit
+            tab == RoseTab.WORK && workSection != WorkSection.HUB -> {
+                workSection = WorkSection.HUB
+            }
+            else -> tab = RoseTab.CHAT
         }
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RoseBackgroundBrush),
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (!imeVisible) {
+                    RoseBar(
+                        current = tab,
+                        status = vm.status,
+                        level = vm.level,
+                        onSelect = { next ->
+                            if (tab == RoseTab.MORE) vm.closeSettings()
+                            tab = next
+                        },
+                        onWake = {
+                            tab = RoseTab.CHAT
+                            vm.closeSettings()
+                            vm.onWake()
+                        },
+                    )
+                }
+            },
+        ) { padding ->
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { full ->
+                            if (forward) full / 8 else -full / 8
+                        }
+                    val exit = fadeOut(tween(160)) +
+                        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { full ->
+                            if (forward) -full / 8 else full / 8
+                        }
+                    enter togetherWith exit
+                },
+                label = "roseTab",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) { current ->
+                when (current) {
+                    RoseTab.CHAT -> MainScreen(
+                        status = vm.status,
+                        messages = vm.messages,
+                        partial = vm.partial,
+                        banner = vm.banner,
+                        pendingImage = vm.pendingImage,
+                        draft = vm.draft,
+                        onDraftChange = vm::updateDraft,
+                        level = vm.level,
+                        onMicTap = vm::onMicTap,
+                        onSendDraft = vm::sendDraft,
+                        onAttachImage = vm::attachImage,
+                        onClearImage = vm::clearImage,
+                        onDismissBanner = vm::dismissBanner,
+                        onPermissionDenied = vm::permissionDenied,
+                    )
+
+                    RoseTab.WORK -> WorkTab(
+                        section = workSection,
+                        counts = sales.counts,
+                        sales = sales,
+                        onSection = { workSection = it },
+                        onBack = { tab = RoseTab.CHAT },
+                    )
+
+                    RoseTab.SCENARIOS -> ScenariosScreen(
+                        vm = vm,
+                        onBack = { tab = RoseTab.CHAT },
+                    )
+
+                    RoseTab.MORE -> SettingsHubScreen(
+                        vm = vm,
+                        onBack = {
+                            vm.closeSettings()
+                            tab = RoseTab.CHAT
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkTab(
+    section: WorkSection,
+    counts: SalesCounts,
+    sales: SalesViewModel,
+    onSection: (WorkSection) -> Unit,
+    onBack: () -> Unit,
+) {
     AnimatedContent(
-        targetState = screen,
+        targetState = section,
         transitionSpec = {
             val forward = targetState.ordinal > initialState.ordinal
             val enter = fadeIn(tween(280, easing = FastOutSlowInEasing)) +
@@ -89,58 +197,31 @@ fun RoseApp(
                 }
             enter togetherWith exit
         },
-        label = "roseScreen",
+        label = "workSection",
         modifier = Modifier.fillMaxSize(),
     ) { current ->
         when (current) {
-            RoseScreen.CHAT -> MainScreen(
-                status = vm.status,
-                messages = vm.messages,
-                partial = vm.partial,
-                banner = vm.banner,
-                pendingImage = vm.pendingImage,
-                draft = vm.draft,
-                onDraftChange = vm::updateDraft,
-                level = vm.level,
-                onMicTap = vm::onMicTap,
-                onSendDraft = vm::sendDraft,
-                onAttachImage = vm::attachImage,
-                onClearImage = vm::clearImage,
-                onOpenSettings = vm::openSettings,
-                onOpenWork = { screen = RoseScreen.WORK },
-                onDismissBanner = vm::dismissBanner,
-                onPermissionDenied = vm::permissionDenied,
+            WorkSection.HUB -> WorkScreen(
+                counts = counts,
+                onOpenLeads = { onSection(WorkSection.LEADS) },
+                onOpenBatch = { onSection(WorkSection.BATCH) },
+                onOpenReports = { onSection(WorkSection.REPORTS) },
+                onBack = onBack,
             )
 
-            RoseScreen.WORK -> WorkScreen(
-                counts = sales.counts,
-                onOpenLeads = { screen = RoseScreen.LEADS },
-                onOpenBatch = { screen = RoseScreen.BATCH },
-                onOpenReports = { screen = RoseScreen.REPORTS },
-                onBack = { screen = RoseScreen.CHAT },
-            )
-
-            RoseScreen.LEADS -> LeadsScreen(
+            WorkSection.LEADS -> LeadsScreen(
                 vm = sales,
-                onBack = { screen = RoseScreen.WORK },
+                onBack = { onSection(WorkSection.HUB) },
             )
 
-            RoseScreen.BATCH -> BatchScreen(
+            WorkSection.BATCH -> BatchScreen(
                 vm = sales,
-                onBack = { screen = RoseScreen.WORK },
+                onBack = { onSection(WorkSection.HUB) },
             )
 
-            RoseScreen.REPORTS -> ReportsScreen(
+            WorkSection.REPORTS -> ReportsScreen(
                 vm = sales,
-                onBack = { screen = RoseScreen.WORK },
-            )
-
-            RoseScreen.SETTINGS -> SettingsHubScreen(
-                vm = vm,
-                onBack = {
-                    vm.closeSettings()
-                    screen = RoseScreen.CHAT
-                },
+                onBack = { onSection(WorkSection.HUB) },
             )
         }
     }

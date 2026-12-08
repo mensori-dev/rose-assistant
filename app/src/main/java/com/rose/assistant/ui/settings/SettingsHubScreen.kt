@@ -47,7 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +80,7 @@ enum class SettingsSection {
 /** Хаб настроек: раздел открывается отдельным экраном, назад ведёт в хаб. */
 @Composable
 fun SettingsHubScreen(vm: RoseViewModel, onBack: () -> Unit) {
-    var section by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
+    var section by remember { mutableStateOf(SettingsSection.HUB) }
 
     BackHandler(enabled = section != SettingsSection.HUB) {
         section = SettingsSection.HUB

@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,9 +57,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,8 +111,6 @@ fun MainScreen(
     onSendDraft: () -> Unit,
     onAttachImage: (Uri) -> Unit,
     onClearImage: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenWork: () -> Unit,
     onDismissBanner: () -> Unit,
     onPermissionDenied: () -> Unit,
 ) {
@@ -168,8 +163,6 @@ fun MainScreen(
             Header(
                 status = status,
                 level = level,
-                onOpenWork = onOpenWork,
-                onOpenSettings = onOpenSettings,
             )
 
             if (banner != null) {
@@ -243,8 +236,6 @@ fun MainScreen(
 private fun Header(
     status: RoseStatus,
     level: Float,
-    onOpenWork: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -298,20 +289,6 @@ private fun Header(
 
         Spacer(Modifier.weight(1f))
 
-        IconButton(onClick = onOpenWork) {
-            Icon(
-                imageVector = Icons.Filled.Work,
-                contentDescription = "Работа",
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = "Настройки",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
@@ -332,7 +309,6 @@ private fun Composer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(bottom = 10.dp),
     ) {
         if (pendingImage != null) {
