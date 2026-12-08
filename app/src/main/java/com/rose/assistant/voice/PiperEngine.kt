@@ -194,7 +194,12 @@ object PiperEngine {
                     error = "ошибка голоса: ${t.javaClass.simpleName}: ${t.message}"
                 }
             } finally {
-                queue.offer(END)
+                // Сигнал конца обязан дойти до потребителя, даже если очередь
+                // полна: иначе речь висела бы до таймаута стопа.
+                while (true) {
+                    if (queue.offer(END, 100, TimeUnit.MILLISECONDS)) break
+                    if (token != runId) break
+                }
             }
         }.apply {
             isDaemon = true
@@ -203,29 +208,45 @@ object PiperEngine {
         producer.start()
 
         try {
-            val first = queue.take()
-            if (first.isNotEmpty() && token == runId && !stopRequested) {
+            var first: FloatArray? = null
+            while (first == null) {
+                if (token != runId || stopRequested) break
+                first = queue.poll(100, TimeUnit.MILLISECONDS)
+            }
+            val head = first
+            if (head != null && head.isNotEmpty() && token == runId && !stopRequested) {
                 track = createTrack(engine.sampleRate(), pitch)
             }
-            var next: FloatArray? = first
-            var totalFrames = 0L
-            while (next != null) {
-                val chunk = next
-                if (chunk.isEmpty()) break
-                if (token != runId || stopRequested) break
-                val player = track ?: break
-                val written = write(player, chunk)
-                totalFrames += written
-                played += written
-                // Ждём, пока доиграет буфер, но не дольше разумного.
-                val deadline = System.currentTimeMillis() + 30_000
+            val player = track
+            if (head != null && head.isNotEmpty() && player != null) {
+                var chunk: FloatArray? = head
+                var totalWritten = 0L
+                while (chunk != null) {
+                    if (token != runId || stopRequested) break
+                    if (chunk.isEmpty()) break
+                    // Пишем сразу, не дожидаясь, пока предыдущий кусок доиграет:
+                    // очередь держит синтез впереди, а write сам тормозит, когда
+                    // буфер полон.
+                    played += write(player, chunk)
+                    totalWritten = played.toLong()
+                    // Следующий кусок ждём столько, сколько нужно. Раньше здесь
+                    // стоял poll(400 мс), и если синтез предложения занимал
+                    // больше, речь обрывалась на полуслове.
+                    var next: FloatArray? = null
+                    while (next == null) {
+                        if (token != runId || stopRequested) break
+                        next = queue.poll(100, TimeUnit.MILLISECONDS)
+                    }
+                    chunk = next
+                }
+                // Дождаться, пока доиграет то, что уже в буфере.
+                val deadline = System.currentTimeMillis() + 60_000
                 while (token == runId && !stopRequested &&
-                    player.playbackHeadPosition < totalFrames &&
+                    player.playbackHeadPosition < totalWritten &&
                     System.currentTimeMillis() < deadline
                 ) {
                     Thread.sleep(20)
                 }
-                next = queue.poll(400, TimeUnit.MILLISECONDS)
             }
         } catch (t: Throwable) {
             CrashLog.write("piper", "speak failed: $t")
