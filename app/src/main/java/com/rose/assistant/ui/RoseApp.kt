@@ -33,6 +33,7 @@ import com.rose.assistant.SalesViewModel
 import com.rose.assistant.data.local.SalesCounts
 import com.rose.assistant.ui.settings.ScenariosScreen
 import com.rose.assistant.ui.settings.SettingsHubScreen
+import com.rose.assistant.ui.settings.SettingsSection
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
 private enum class WorkSection { HUB, LEADS, BATCH, REPORTS }
@@ -46,6 +47,7 @@ fun RoseApp(
 ) {
     var tab by rememberSaveable { mutableStateOf(RoseTab.CHAT) }
     var workSection by rememberSaveable { mutableStateOf(WorkSection.HUB) }
+    var moreEntry by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
     val imeVisible = WindowInsets.isImeVisible
 
     // Позвали словом «Роуз»: открываем чат и сразу слушаем.
@@ -145,6 +147,11 @@ fun RoseApp(
                         onSendDraft = vm::sendDraft,
                         onAttachImage = vm::attachImage,
                         onClearImage = vm::clearImage,
+                        model = vm.settings.model,
+                        onOpenModel = {
+                            moreEntry = SettingsSection.BRAIN
+                            tab = RoseTab.MORE
+                        },
                         onDismissBanner = vm::dismissBanner,
                         onPermissionDenied = vm::permissionDenied,
                     )
@@ -162,13 +169,19 @@ fun RoseApp(
                         onBack = { tab = RoseTab.CHAT },
                     )
 
-                    RoseTab.MORE -> SettingsHubScreen(
-                        vm = vm,
-                        onBack = {
-                            vm.closeSettings()
-                            tab = RoseTab.CHAT
-                        },
-                    )
+                    RoseTab.MORE -> {
+                        SettingsHubScreen(
+                            vm = vm,
+                            onBack = {
+                                vm.closeSettings()
+                                tab = RoseTab.CHAT
+                            },
+                            initialSection = moreEntry,
+                        )
+                        LaunchedEffect(Unit) {
+                            moreEntry = SettingsSection.HUB
+                        }
+                    }
                 }
             }
         }

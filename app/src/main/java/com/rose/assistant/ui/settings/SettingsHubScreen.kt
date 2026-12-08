@@ -79,8 +79,12 @@ enum class SettingsSection {
 
 /** Хаб настроек: раздел открывается отдельным экраном, назад ведёт в хаб. */
 @Composable
-fun SettingsHubScreen(vm: RoseViewModel, onBack: () -> Unit) {
-    var section by remember { mutableStateOf(SettingsSection.HUB) }
+fun SettingsHubScreen(
+    vm: RoseViewModel,
+    onBack: () -> Unit,
+    initialSection: SettingsSection = SettingsSection.HUB,
+) {
+    var section by remember { mutableStateOf(initialSection) }
 
     BackHandler(enabled = section != SettingsSection.HUB) {
         section = SettingsSection.HUB

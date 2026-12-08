@@ -3,34 +3,47 @@ package com.rose.assistant.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.view.View
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.data.ISLAND_LIMIT
 import com.rose.assistant.data.ISLAND_MINIMAL
 import com.rose.assistant.data.ISLAND_ROSE
+import com.rose.assistant.ui.AvatarEmotion
+import com.rose.assistant.ui.AvatarView
+import com.rose.assistant.ui.MascotView
 
 @Composable
 fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
@@ -43,6 +56,13 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
     SectionScaffold(title = "Островок и аватар", onBack = onBack) {
         SectionTitle("Островок и аватар")
+
+        MascotPreview(
+            style = settings.islandStyle,
+            sizeIndex = settings.islandSize,
+            opacity = settings.islandOpacity,
+            animate = settings.islandAnimate,
+        )
 
         Text(
             text = "Пилюля с лицом Rose поверх любых приложений: статус, её ответ и " +
@@ -289,5 +309,79 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
         )
 
         Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** Превью маскота: тот же View, что рисует островок поверх приложений. */
+@Composable
+private fun MascotPreview(
+    style: String,
+    sizeIndex: Int,
+    opacity: Float,
+    animate: Boolean,
+) {
+    val side: Dp = when (sizeIndex.coerceIn(0, 2)) {
+        0 -> 64.dp
+        1 -> 88.dp
+        else -> 112.dp
+    }
+    val label = when (style) {
+        ISLAND_ROSE -> "Rose, готическое лицо"
+        ISLAND_MINIMAL -> "Минимал, значок"
+        else -> "Лимитоед, жук"
+    }
+    val sizeLabel = when (sizeIndex.coerceIn(0, 2)) {
+        0 -> "размер S"
+        1 -> "размер M"
+        else -> "размер L"
+    }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            key(style) {
+                AndroidView(
+                    factory = { ctx ->
+                        val view: View = if (style == ISLAND_ROSE) {
+                            AvatarView(ctx).also {
+                                it.setState(AvatarEmotion.NEUTRAL, 0f, animate)
+                            }
+                        } else {
+                            MascotView(ctx, if (style == ISLAND_MINIMAL) ISLAND_MINIMAL else ISLAND_LIMIT)
+                                .also { it.setState(AvatarEmotion.NEUTRAL, 0f, animate) }
+                        }
+                        view.alpha = opacity.coerceIn(0.5f, 1f)
+                        view
+                    },
+                    modifier = Modifier.size(side),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = "Так выглядит",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "$sizeLabel · ${(opacity * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+        }
     }
 }

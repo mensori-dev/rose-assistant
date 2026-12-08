@@ -5,6 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +48,7 @@ import com.rose.assistant.RoseStatus
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import com.rose.assistant.ui.theme.RoseBloodSoft
+import com.rose.assistant.ui.theme.RoseCopper
 
 enum class RoseTab { CHAT, WORK, SCENARIOS, MORE }
 
@@ -80,7 +90,7 @@ fun RoseBar(
                     Spacer(Modifier.weight(1f))
                     BarItem(
                         RoseTab.SCENARIOS,
-                        "Обход",
+                        "Сценарии",
                         Icons.Filled.Autorenew,
                         current,
                         Modifier.weight(1f),
@@ -156,14 +166,46 @@ private fun WakeButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val listening = status == RoseStatus.LISTENING
+    val alive = status != RoseStatus.IDLE
     val power = level.coerceIn(0f, 1f)
-    val borderAlpha = if (listening) 0.35f + 0.5f * power else 0.25f
+
+    val pulse by rememberInfiniteTransition(label = "wake").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (listening) 620 else 1400,
+                easing = LinearEasing,
+            ),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "wakePulse",
+    )
+
+    val scale = when {
+        pressed -> 0.94f
+        listening -> 1f + 0.05f * power + 0.02f * pulse
+        alive -> 1f + 0.03f * pulse
+        else -> 1f
+    }
+    val colors = when (status) {
+        RoseStatus.LISTENING -> listOf(RoseBloodSoft, RoseBlood)
+        RoseStatus.THINKING -> listOf(RoseBlood, RoseBloodDeep)
+        RoseStatus.SPEAKING -> listOf(RoseBloodDeep, RoseCopper)
+        RoseStatus.IDLE -> listOf(RoseBlood, RoseBloodDeep)
+    }
+    val borderAlpha = when {
+        listening -> 0.35f + 0.5f * power
+        alive -> 0.45f
+        else -> 0.25f
+    }
 
     Box(
         modifier = modifier
+            .scale(scale)
             .size(CENTER_SIZE)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep)))
+            .background(Brush.linearGradient(colors))
             .border(
                 width = if (pressed) 2.dp else 1.dp,
                 color = RoseBloodSoft.copy(alpha = borderAlpha),
@@ -173,7 +215,8 @@ private fun WakeButton(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .semantics { contentDescription = "Слушать Rose" },
         contentAlignment = Alignment.Center,
     ) {
         RoseBloom(
