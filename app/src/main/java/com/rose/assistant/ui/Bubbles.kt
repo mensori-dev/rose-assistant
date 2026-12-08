@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rose.assistant.UiMessage
@@ -47,6 +48,18 @@ import java.util.Locale
 
 @Composable
 fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
+    if (message.kind == "note") {
+        Text(
+            text = message.text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            textAlign = TextAlign.Center,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+        )
+        return
+    }
     if (!message.fromUser && message.kind == "report") {
         ReportBubble(message, modifier)
         return

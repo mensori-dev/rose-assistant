@@ -15,6 +15,8 @@ import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
 import com.rose.assistant.CrashLog
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** Офлайн-голоса, которые Rose умеет держать на телефоне. */
 enum class PiperVoice(val dirName: String, val modelFile: String, val title: String) {
@@ -55,6 +57,8 @@ object PiperEngine {
     @Volatile private var phonemizerReady = false
     @Volatile private var stopRequested = false
     @Volatile private var currentTrack: AudioTrack? = null
+    /** Номер текущей речи: старый конвейер не должен оживать после стопа. */
+    @Volatile private var runId = 0
 
     fun modelDir(context: Context, voice: PiperVoice = PiperVoice.IRINA): File =
         File(context.filesDir, voice.dirName)
@@ -129,6 +133,11 @@ object PiperEngine {
     /**
      * Говорит текст живым голосом. Возвращает null при успехе,
      * иначе причину, чтобы Voice переключился на системный голос.
+     *
+     * 08.12: ответ больше не синтезируется целиком перед стартом. Режем его
+     * на предложения: первое заиграло, остальные досинтезируются в фоне и
+     * дописываются в тот же AudioTrack. Пауза перед речью падает с «весь
+     * ответ» до «первое предложение», а стоп срабатывает между ними.
      */
     fun speak(
         context: Context,
@@ -139,6 +148,7 @@ object PiperEngine {
         onDone: () -> Unit,
     ): String? {
         stopRequested = false
+        val token = ++runId
         val loadError = ensureLoaded(context, voice)
         if (loadError != null) {
             onDone()
@@ -149,64 +159,80 @@ object PiperEngine {
             onDone()
             return "движок пропал"
         }
+
+        val chunks = chunksFor(context, engine, voice, text)
+        if (chunks.isEmpty()) {
+            onDone()
+            return "не из чего синтезировать"
+        }
+
         var track: AudioTrack? = null
         var error: String? = null
-        try {
-            val generated = when (voice) {
-                PiperVoice.SUPERTONIC -> {
-                    val speakers = engine.numSpeakers()
-                    val sid = if (speakers > 0) {
-                        SUPERTONIC_SID.coerceIn(0, speakers - 1)
-                    } else {
-                        0
+        var played = 0
+        val queue = ArrayBlockingQueue<FloatArray>(3)
+        val producer = Thread {
+            try {
+                for (chunk in chunks) {
+                    if (token != runId || stopRequested) break
+                    val samples = synthesize(engine, voice, chunk, rate)
+                    if (samples == null) {
+                        error = error ?: "ошибка голоса"
+                        continue
                     }
-                    CrashLog.write("piper", "supertonic speakers=$speakers, sid=$sid")
-                    engine.generateWithConfig(
-                        text = clean(text),
-                        config = GenerationConfig(
-                            speed = rate,
-                            sid = sid,
-                            numSteps = 8,
-                            extra = mapOf("lang" to "ru"),
-                        ),
-                    )
+                    if (samples.isEmpty()) continue
+                    // Очередь на пару кусков: синтез следующего идёт, пока играет текущий.
+                    while (queue.remainingCapacity() == 0) {
+                        if (token != runId || stopRequested) break
+                        Thread.sleep(15)
+                    }
+                    if (token != runId || stopRequested) break
+                    queue.offer(samples)
                 }
+            } catch (t: Throwable) {
+                CrashLog.write("piper", "speak failed: $t")
+                if (error == null) {
+                    error = "ошибка голоса: ${t.javaClass.simpleName}: ${t.message}"
+                }
+            } finally {
+                queue.offer(END)
+            }
+        }.apply {
+            isDaemon = true
+            name = "rose-tts"
+        }
+        producer.start()
 
-                PiperVoice.IRINA -> {
-                    val codepoints = phonemize(context, engine, text)
-                    if (codepoints == null || codepoints.isEmpty()) {
-                        error = "не из чего синтезировать"
-                        null
-                    } else {
-                        // Синтез одним куском, без колбэка JNI: колбэк ищется
-                        // рефлексией по сигнатуре, а лямбда Kotlin может не
-                        // совпасть (тот самый вылет).
-                        engine.generateWithConfig(
-                            text = "",
-                            config = GenerationConfig(
-                                speed = rate,
-                                phonemeCodepoints = codepoints,
-                            ),
-                        )
-                    }
+        try {
+            val first = queue.take()
+            if (first.isNotEmpty() && token == runId && !stopRequested) {
+                track = createTrack(engine.sampleRate(), pitch)
+            }
+            var next: FloatArray? = first
+            var totalFrames = 0L
+            while (next != null) {
+                val chunk = next
+                if (chunk.isEmpty()) break
+                if (token != runId || stopRequested) break
+                val player = track ?: break
+                val written = write(player, chunk)
+                totalFrames += written
+                played += written
+                // Ждём, пока доиграет буфер, но не дольше разумного.
+                val deadline = System.currentTimeMillis() + 30_000
+                while (token == runId && !stopRequested &&
+                    player.playbackHeadPosition < totalFrames &&
+                    System.currentTimeMillis() < deadline
+                ) {
+                    Thread.sleep(20)
                 }
-            }
-            val samples = generated?.samples ?: FloatArray(0)
-            if (samples.isEmpty() && !stopRequested && error == null) {
-                error = "синтез вернул тишину"
-            }
-            CrashLog.write(
-                "piper",
-                "${voice.title}: samples=${samples.size}, sr=${generated?.sampleRate ?: 0}",
-            )
-            if (samples.isNotEmpty() && !stopRequested) {
-                track = play(generated!!.sampleRate, samples, pitch)
+                next = queue.poll(400, TimeUnit.MILLISECONDS)
             }
         } catch (t: Throwable) {
             CrashLog.write("piper", "speak failed: $t")
-            error = "ошибка голоса: ${t.javaClass.simpleName}: ${t.message}"
+            error = error ?: "ошибка голоса: ${t.javaClass.simpleName}: ${t.message}"
         } finally {
             currentTrack = null
+            producer.interrupt()
             try {
                 track?.stop()
             } catch (_: Exception) {
@@ -215,34 +241,90 @@ object PiperEngine {
                 track?.release()
             } catch (_: Exception) {
             }
+            CrashLog.write("piper", "${voice.title}: frames=$played, chunks=${chunks.size}")
+            // Ничего не сыграли — пусть Voice переключится на системный голос.
+            if (played == 0 && error == null) error = "синтез вернул тишину"
             onDone()
         }
-        return error
+        return if (played > 0) null else error
     }
 
-    private fun phonemize(
+    /** Куски для конвейера: у Ирины это готовые фонемы по предложениям. */
+    private fun chunksFor(
         context: Context,
         engine: OfflineTts,
+        voice: PiperVoice,
         text: String,
-    ): Array<IntArray>? {
-        val voice = engine.lang().ifBlank { "ru" }
-        CrashLog.write("piper", "phonemize start, voice=$voice")
-        val phonemized = piperPhonemizeText(clean(text), voice) ?: return null
-        return try {
-            Array(phonemized.numSentences) { index -> phonemized.getPhonemes(index) }
-        } finally {
-            phonemized.close()
+    ): List<Chunk> = when (voice) {
+        PiperVoice.IRINA -> {
+            val codepoints = phonemize(context, engine, text)
+            codepoints?.map { Chunk.Phonemes(it) }.orEmpty()
         }
+
+        PiperVoice.SUPERTONIC -> splitSentences(clean(text)).map { Chunk.Plain(it) }
     }
 
-    private fun play(sampleRate: Int, samples: FloatArray, pitch: Float): AudioTrack? {
+    private fun synthesize(
+        engine: OfflineTts,
+        voice: PiperVoice,
+        chunk: Chunk,
+        rate: Float,
+    ): FloatArray? = try {
+        val generated = when (chunk) {
+            is Chunk.Phonemes -> engine.generateWithConfig(
+                text = "",
+                config = GenerationConfig(
+                    speed = rate,
+                    phonemeCodepoints = arrayOf(chunk.codepoints),
+                ),
+            )
+
+            is Chunk.Plain -> engine.generateWithConfig(
+                text = chunk.text,
+                config = GenerationConfig(
+                    speed = rate,
+                    sid = if (engine.numSpeakers() > 0) {
+                        SUPERTONIC_SID.coerceIn(0, engine.numSpeakers() - 1)
+                    } else {
+                        0
+                    },
+                    numSteps = 8,
+                    extra = mapOf("lang" to "ru"),
+                ),
+            )
+        }
+        generated?.samples ?: FloatArray(0)
+    } catch (t: Throwable) {
+        CrashLog.write("piper", "${voice.title} chunk failed: $t")
+        null
+    }
+
+    /** Делит ответ на предложения: каждое синтезируется и играет отдельно. */
+    private fun splitSentences(text: String): List<String> {
+        val parts = text.split(Regex("(?<=[.!?…])\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (parts.size <= 1) return listOf(text)
+        // Совсем короткие хвосты приклеиваем к предыдущему предложению,
+        // чтобы не гонять нейросеть ради «Да.».
+        val merged = ArrayList<String>()
+        for (part in parts) {
+            if (part.length < 8 && merged.isNotEmpty()) {
+                merged[merged.lastIndex] = merged.last() + " " + part
+            } else {
+                merged += part
+            }
+        }
+        return merged
+    }
+
+    private fun createTrack(sampleRate: Int, pitch: Float): AudioTrack? = try {
         val minBuffer = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_FLOAT,
         )
         val buffer = if (minBuffer > 0) minBuffer * 2 else 32768
-
         val attributes = AudioAttributes.Builder()
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -252,7 +334,6 @@ object PiperEngine {
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setSampleRate(sampleRate)
             .build()
-
         val player = AudioTrack(
             attributes,
             format,
@@ -272,27 +353,56 @@ object PiperEngine {
                 CrashLog.write("piper", "pitch не применился: $e")
             }
         }
-        CrashLog.write("piper", "playback start, sr=$sampleRate")
+        player
+    } catch (t: Throwable) {
+        CrashLog.write("piper", "track failed: $t")
+        null
+    }
 
+    /** Пишет кусок в трек блоками и честно уважает стоп. */
+    private fun write(player: AudioTrack, samples: FloatArray): Int {
         var offset = 0
-        val block = (buffer / 4).coerceAtLeast(1024)
+        val block = 4096
         while (offset < samples.size && !stopRequested) {
             val count = minOf(block, samples.size - offset)
             val written = player.write(samples, offset, count, AudioTrack.WRITE_BLOCKING)
             if (written <= 0) break
             offset += written
         }
+        return offset
+    }
 
-        // Ждём, пока доиграет то, что уже в буфере.
-        val deadline = System.currentTimeMillis() + 20_000
-        while (!stopRequested &&
-            player.playbackHeadPosition < samples.size &&
-            System.currentTimeMillis() < deadline
-        ) {
-            Thread.sleep(40)
+    /** Заранее поднять модель в фоне: первый ответ не ждёт загрузку с диска. */
+    fun preload(context: Context, voice: PiperVoice = PiperVoice.IRINA) {
+        if (engines[voice] != null) return
+        Thread {
+            runCatching { ensureLoaded(context.applicationContext, voice) }
+        }.apply {
+            isDaemon = true
+            name = "rose-tts-preload"
+        }.start()
+    }
+
+    private sealed class Chunk {
+        class Phonemes(val codepoints: IntArray) : Chunk()
+        class Plain(val text: String) : Chunk()
+    }
+
+    private val END = FloatArray(0)
+
+    private fun phonemize(
+        context: Context,
+        engine: OfflineTts,
+        text: String,
+    ): Array<IntArray>? {
+        val voice = engine.lang().ifBlank { "ru" }
+        CrashLog.write("piper", "phonemize start, voice=$voice")
+        val phonemized = piperPhonemizeText(clean(text), voice) ?: return null
+        return try {
+            Array(phonemized.numSentences) { index -> phonemized.getPhonemes(index) }
+        } finally {
+            phonemized.close()
         }
-        CrashLog.write("piper", "playback done, frames=${samples.size}")
-        return player
     }
 
     fun stop() {

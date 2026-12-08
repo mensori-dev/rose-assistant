@@ -10,9 +10,13 @@ data class ModelOption(
 /**
  * Подписка OpenCode Go. Проверено 07.12.2026: отмеченные «vision» модели
  * прочитали тестовую картинку, время ответа замерено из терминала.
+ *
+ * 08.12: пометку «слепая» с deepseek сняли: в OpenCode та же модель картинки
+ * видит, а значит тест 07.12 шёл через кривой запрос, а не через модель.
+ * Если сервер всё-таки откажет по фото, ChatClient сам переспросит у зрячей.
  */
 val RECOMMENDED_MODELS: List<ModelOption> = listOf(
-    ModelOption("deepseek-v4.1-flash", "по умолчанию, быстрая, живая, без картинок", blind = true),
+    ModelOption("deepseek-v4.1-flash", "по умолчанию, быстрая, живая; фото пробует сама"),
     ModelOption("hy4-flash", "быстрая и лёгкая, без картинок", blind = true),
     ModelOption("hy4", "умнее, но чуть медленнее", vision = true),
     ModelOption("glm-5.3-flash", "лёгкая, отвечает быстро", vision = true),

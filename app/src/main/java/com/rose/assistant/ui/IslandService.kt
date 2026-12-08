@@ -4,13 +4,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
@@ -22,7 +24,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -45,6 +46,7 @@ import com.rose.assistant.data.ISLAND_MINIMAL
 import com.rose.assistant.data.ISLAND_ROSE
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SettingsStore
+import com.rose.assistant.voice.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,10 +63,12 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Островок Rose поверх других приложений. Свёрнутый режим это компактный
- * маскот и одна строка статуса. Тап раскрывает мини-чат: прозрачная панель
- * со всей историей, полем ввода и микрофоном. Команды уходят в общий
- * RoseViewModel, поэтому основное приложение открывать не нужно.
+ * Островок Rose поверх других приложений.
+ *
+ * 08.12 переписан на морф в духе Dynamic Island: свёрнутая пилюля и раскрытая
+ * панель это один и тот же Window, который вырастает из дырки камеры при
+ * раскрытии и складывается обратно при закрытии. Размеры и позиции ведёт
+ * пружина (SpringKit), содержимое проявляется лесенкой, стоп молчит.
  */
 class IslandService : Service() {
 
@@ -77,7 +81,8 @@ class IslandService : Service() {
     private var mascotView: MascotView? = null
     private var statusView: TextView? = null
     private var stopView: TextView? = null
-    private var waveView: WaveDotsView? = null
+    private var bars: VoiceBarsView? = null
+    private var dots: ThinkingDotsView? = null
     private var progressView: ProgressView? = null
     private var stepView: TextView? = null
     private var progressRow: LinearLayout? = null
@@ -89,6 +94,7 @@ class IslandService : Service() {
     private var roamJob: Job? = null
     private var hideJob: Job? = null
     private var expanded = false
+    private var morphing = false
     private var inForeground = false
     private var settings = RoseSettings()
     private var state: UiState? = null
@@ -96,9 +102,17 @@ class IslandService : Service() {
     private var lastMessageId = -1L
     private var userScrolledUp = false
     private var roamPausedUntil = 0L
-    private var lastIslandX = -1f
-    private var lastIslandY = -1f
     private var lastRoamKey = ""
+    private var lastPillHeight = 0
+    private var lastPillWidth = 0
+    /** Один раз пересадили пилюлю по настоящему вырезу камеры. */
+    private var cutoutApplied = false
+    private var stopShown = false
+    private var chatRows = 0
+    private var roamAnim: SpringAnim? = null
+    private var openAnim: SpringAnim? = null
+    /** Какое состояние фокуса у окна сейчас: меняется только пересозданием. */
+    private var windowFocusable = false
 
     private val rose: RoseViewModel
         get() = (application as RoseApplication).rose
@@ -108,6 +122,8 @@ class IslandService : Service() {
         running = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         settings = SettingsStore(this).load()
+        // Голос грузим заранее: первый ответ не должен ждать диск.
+        runCatching { Voice.preload(this, settings) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -124,7 +140,7 @@ class IslandService : Service() {
      */
     private fun wakeUp() {
         hideJob?.cancel()
-        popPill()
+        popPill(pulse = true)
         root?.post { rose.onIslandMic() }
     }
 
@@ -184,6 +200,23 @@ class IslandService : Service() {
         }
         root = container
         params = lp
+        // Вырез приходит в инсетах уже после добавления окна. Пока его нет,
+        // капсула стоит по статус-бару; как только Android отдал форму
+        // камеры, один раз пересобираем пилюлю и сажаем вырез внутрь.
+        container.setOnApplyWindowInsetsListener { _, insets ->
+            val hasCutout = insets.displayCutout?.boundingRects?.isNotEmpty() == true
+            if (hasCutout && !cutoutApplied) {
+                cutoutApplied = true
+                container.post {
+                    lastPillWidth = 0
+                    lastPillHeight = 0
+                    build()
+                }
+            } else {
+                container.post { applyPosition() }
+            }
+            insets
+        }
         try {
             windowManager.addView(container, lp)
             build()
@@ -195,7 +228,7 @@ class IslandService : Service() {
     private fun build() {
         val container = root ?: return
         container.removeAllViews()
-        container.setBackgroundColor(0x00000000)
+        container.background = ColorDrawable(Color.TRANSPARENT)
         container.setOnClickListener(null)
         container.setOnKeyListener(null)
         container.isFocusableInTouchMode = false
@@ -204,7 +237,8 @@ class IslandService : Service() {
         mascotView = null
         statusView = null
         stopView = null
-        waveView = null
+        bars = null
+        dots = null
         progressView = null
         stepView = null
         progressRow = null
@@ -212,10 +246,12 @@ class IslandService : Service() {
         scroll = null
         input = null
         panelView = null
+        stopShown = false
+        chatRows = 0
 
         if (expanded) buildExpanded(container) else buildCollapsed(container)
         updateWindow()
-        state?.let { applyState(it) }
+        state?.let { runCatching { applyState(it) } }
         setupRoam()
     }
 
@@ -231,10 +267,35 @@ class IslandService : Service() {
         else -> dp(372)
     }
 
-    /** Ширина свёрнутой пилюли: размер плюс подкрутка «шире/уже». */
-    private fun collapsedWidth(): Int =
-        (panelWidth() + dp(settings.islandWidthExtra))
-            .coerceIn(dp(150), screenWidth() - dp(12))
+    /** Ширина свёрнутой пилюли: компактная капсула, плюс подкрутка «шире/уже». */
+    private fun collapsedWidth(): Int {
+        val base = (dp(178) + dp(settings.islandWidthExtra)).coerceIn(dp(140), panelWidth())
+        val box = cutoutRect() ?: return base
+        // Капсула не уже выреза: иначе дырка камеры торчит по бокам.
+        return maxOf(base, box.width() + dp(96))
+    }
+
+    /** Отступ от выреза до кромки капсулы: чёрное должно его обнять. */
+    private val capsulePad: Int get() = dp(3)
+
+    /**
+     * Верх капсулы на камере. Вырез должен оказаться ВНУТРИ неё, как у
+     * Dynamic Island, а не висеть над пилюлей.
+     */
+    private fun capsuleTop(): Int {
+        val box = cutoutRect() ?: return statusBarHeight()
+        return (box.top - capsulePad).coerceAtLeast(0)
+    }
+
+    /**
+     * Вертикальные поля пилюли: одинаковые сверху и снизу, поэтому строка
+     * ровно по центру капсулы, а вырез утопает в чёрном.
+     */
+    private fun capsuleVerticalPadding(): Int {
+        val box = cutoutRect() ?: return dp(4)
+        val needed = ((box.height() - mascotSize()) / 2f).toInt() + dp(2)
+        return needed.coerceIn(dp(4), dp(14))
+    }
 
     private fun makeMascot(): View {
         val size = mascotSize()
@@ -250,12 +311,18 @@ class IslandService : Service() {
 
     private fun buildCollapsed(container: FrameLayout) {
         val width = collapsedWidth()
+        container.setBackgroundColor(Color.TRANSPARENT)
+        container.setOnClickListener(null)
+        container.isFocusableInTouchMode = false
+        container.clearFocus()
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(pillColor(), 26f, pillStroke())
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            val padV = capsuleVerticalPadding()
+            setPadding(dp(8), padV, dp(8), padV)
             layoutParams = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setOnClickListener { openChat() }
+            setOnClickListener { onPillTap() }
         }
         panelView = panel
 
@@ -266,14 +333,23 @@ class IslandService : Service() {
         panel.addView(row)
         row.addView(makeMascot())
 
-        val wave = WaveDotsView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(20)).apply {
+        val wave = VoiceBarsView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(18)).apply {
                 marginStart = dp(6)
             }
             visibility = View.GONE
         }
-        waveView = wave
+        bars = wave
         row.addView(wave)
+
+        val thinking = ThinkingDotsView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(18)).apply {
+                marginStart = dp(6)
+            }
+            visibility = View.GONE
+        }
+        dots = thinking
+        row.addView(thinking)
 
         val text = label("На связи", size = if (settings.islandSize == 0) 11f else 12f).apply {
             maxLines = 1
@@ -284,12 +360,19 @@ class IslandService : Service() {
         statusView = text
         row.addView(text)
 
-        val stop = roundIcon("■") { rose.requestStop() }.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
-                marginStart = dp(4)
+        // Стоп как на отбойнике звонка: круглая алая кнопка, которая
+        // появляется пружиной и не исчезает, пока Rose занята.
+        val stop = TextView(this).apply {
+            this.text = "■"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFFFFE9EE.toInt())
+            gravity = Gravity.CENTER
+            background = rounded(0xFF9E1230.toInt(), 18f, 0xFFE24A64.toInt())
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                marginStart = dp(6)
             }
             visibility = View.GONE
+            setOnClickListener { rose.requestStop() }
         }
         stopView = stop
         row.addView(stop)
@@ -319,45 +402,70 @@ class IslandService : Service() {
         container.setOnClickListener(null)
         container.addView(panel)
         popCollapsed(panel)
-        container.post { applyPosition() }
+        container.post {
+            lastPillWidth = container.width.coerceAtLeast(1)
+            lastPillHeight = container.height.coerceAtLeast(1)
+            applyPosition()
+        }
     }
 
-    /** Пилюля выезжает из камеры: лёгкий перелёт, как у Dynamic Island. */
+    /** Свёрнутая пилюля выезжает из камеры пружиной, без «пружинки на глаз». */
     private fun popCollapsed(panel: View) {
         panel.animate().cancel()
+        if (!settings.islandAnimate) {
+            panel.alpha = 1f
+            panel.scaleX = 1f
+            panel.scaleY = 1f
+            panel.translationY = 0f
+            return
+        }
         panel.alpha = 0f
-        panel.scaleX = 0.55f
-        panel.scaleY = 0.55f
-        panel.translationY = -dp(16).toFloat()
-        panel.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(300)
-            .setInterpolator(OvershootInterpolator(1.6f))
-            .start()
+        panel.scaleX = 0.7f
+        panel.scaleY = 0.7f
+        panel.translationY = -dp(10).toFloat()
+        SpringAnim(
+            spring = Spring(stiffness = 260f, damping = 0.72f),
+            durationScale = 0.8f,
+        ) { p ->
+            panel.alpha = p.coerceIn(0f, 1f)
+            panel.scaleX = lerp(0.7f, 1f, p)
+            panel.scaleY = lerp(0.7f, 1f, p)
+            panel.translationY = lerp(-dp(10).toFloat(), 0f, p)
+        }.start()
     }
 
     /** Короткий пульс, когда слово «Роуз» услышано. */
-    private fun popPill() {
+    private fun popPill(pulse: Boolean = false) {
         if (expanded) return
         val panel = panelView ?: return
+        if (!settings.islandAnimate) return
+        val from = if (pulse) 0.72f else 0.9f
         panel.animate().cancel()
-        panel.scaleX = 0.65f
-        panel.scaleY = 0.65f
-        panel.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(340)
-            .setInterpolator(OvershootInterpolator(2.2f))
-            .start()
+        SpringAnim(
+            spring = Spring(stiffness = 340f, damping = 0.55f),
+            durationScale = 0.65f,
+        ) { p ->
+            val scale = lerp(from, 1f, p)
+            panel.scaleX = scale
+            panel.scaleY = scale
+        }.start()
+    }
+
+    /** Тап по пилюле: пока говорит — молчать, в остальное время — открыть чат. */
+    private fun onPillTap() {
+        if (rose.status == RoseStatus.SPEAKING) {
+            rose.requestStop()
+            return
+        }
+        openChat()
     }
 
     private fun buildExpanded(container: FrameLayout) {
         userScrolledUp = false
         lastMessageId = -1L
-        container.setBackgroundColor(0x55000000)
+        chatRows = 0
+        val dim = ColorDrawable(Color.BLACK).apply { alpha = 0 }
+        container.background = dim
         container.setOnClickListener { closeChat() }
         container.isFocusableInTouchMode = true
         container.requestFocus()
@@ -371,37 +479,30 @@ class IslandService : Service() {
         }
 
         val width = panelWidth().coerceAtMost(screenWidth() - dp(24))
+        // На камере раскрытая панель это чёрная шторка от кромки экрана:
+        // верхние углы прямые, содержимое начинается ниже выреза.
+        val box = if (settings.islandCameraHome) cutoutRect() else null
+        val panelTop = if (box != null) 0 else pillScreenRect().top.toInt().coerceIn(0, dp(140))
+        val padTop = if (box != null) box.bottom + dp(8) else dp(10)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = if (box != null) {
+                roundedTopless(panelColor(), 22f, 0xFF5A1A28.toInt())
+            } else {
+                rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
+            }
+            setPadding(dp(12), padTop, dp(12), dp(10))
             layoutParams = FrameLayout.LayoutParams(
                 width,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                topMargin = dp(34)
+                topMargin = panelTop
             }
             setOnClickListener { }
         }
         container.addView(panel)
         panelView = panel
-        panel.alpha = 0f
-        panel.scaleX = 0.88f
-        panel.scaleY = 0.88f
-        panel.translationY = -dp(22).toFloat()
-        panel.post {
-            panel.pivotX = panel.width / 2f
-            panel.pivotY = 0f
-        }
-        panel.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(260)
-            .setInterpolator(OvershootInterpolator(1.3f))
-            .start()
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -422,27 +523,29 @@ class IslandService : Service() {
         titles.addView(status)
         header.addView(titles)
         header.addView(
-            label("■", 14f, 0xFFE24A64.toInt()).apply {
-                setPadding(dp(6), 0, dp(2), 0)
+            TextView(this).apply {
+                text = "■"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(0xFFFFE9EE.toInt())
+                gravity = Gravity.CENTER
+                background = rounded(0xFF9E1230.toInt(), 18f, 0xFFE24A64.toInt())
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                    marginEnd = dp(4)
+                }
                 visibility = View.GONE
                 setOnClickListener { rose.requestStop() }
             }.also { stopView = it },
         )
         header.addView(label("×", 22f, 0xFFC9B2B8.toInt()).apply {
-            setPadding(dp(10), 0, dp(6), dp(6))
+            setPadding(dp(8), 0, dp(2), dp(6))
             setOnClickListener { closeChat() }
         })
         panel.addView(header)
 
         val scroller = ScrollView(this).apply {
-            val height = when (settings.islandSize.coerceIn(0, 2)) {
-                0 -> dp(220)
-                1 -> dp(280)
-                else -> dp(340)
-            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                height,
+                dp(46),
             ).apply { topMargin = dp(6) }
             setOnScrollChangeListener { _, _, _, _, _ ->
                 userScrolledUp = canScrollVertically(1)
@@ -492,27 +595,166 @@ class IslandService : Service() {
             label("Вся история. Основной чат открывать не надо.", 9f, 0xFF7A6068.toInt())
                 .apply { setPadding(dp(2), dp(5), 0, 0) },
         )
+        panel.post { fitChatHeight() }
     }
 
+    /**
+     * Раскрытие: окно становится полноэкранным, а панель стартует ровно на
+     * месте пилюли и пружиной дорастает до своего места. Так остров «растёт
+     * из камеры», а не подменяется другой картинкой.
+     */
     private fun openChat() {
-        if (expanded) return
+        if (expanded || morphing) return
+        val from = pillScreenRect()
         expanded = true
         hideJob?.cancel()
         roamJob?.cancel()
+        roamAnim?.cancel()
         build()
-        root?.post { input?.requestFocus() }
+        val panel = panelView ?: return
+        if (!settings.islandAnimate) {
+            (root?.background as? ColorDrawable)?.alpha = DIM_ALPHA
+            revealAll(panel)
+            return
+        }
+        morphing = true
+        com.rose.assistant.CrashLog.write("island", "open start")
+        panel.postDelayed({
+            val targetLeft = panel.left.toFloat()
+            val targetTop = panel.top.toFloat()
+            val targetW = panel.width.coerceAtLeast(1).toFloat()
+            val targetH = panel.height.coerceAtLeast(1).toFloat()
+            val startScaleX = from.width() / targetW
+            val startScaleY = from.height() / targetH
+            val shiftX = from.left - targetLeft
+            val shiftY = from.top - targetTop
+            panel.pivotX = 0f
+            panel.pivotY = 0f
+            cellChildren(panel).forEach { it.alpha = 0f }
+            val dim = root?.background as? ColorDrawable
+            var revealed = false
+
+            // Доводим морф до конца, даже если кадр потерялся: окно могли
+            // пересоздать, и Choreographer не всегда продолжает серию.
+            fun settleOpen() {
+                if (!morphing) return
+                morphing = false
+                if (!revealed) {
+                    revealed = true
+                    revealAll(panel)
+                }
+                panel.scaleX = 1f
+                panel.scaleY = 1f
+                panel.translationX = 0f
+                panel.translationY = 0f
+                dim?.alpha = DIM_ALPHA
+                com.rose.assistant.CrashLog.write("island", "open end")
+            }
+
+            openAnim?.cancel()
+            openAnim = SpringAnim(
+                spring = Spring(stiffness = 210f, damping = 0.86f),
+                durationScale = 1.05f,
+                onFrame = { p ->
+                    panel.scaleX = lerp(startScaleX, 1f, p)
+                    panel.scaleY = lerp(startScaleY, 1f, p)
+                    panel.translationX = lerp(shiftX, 0f, p)
+                    panel.translationY = lerp(shiftY, 0f, p)
+                    dim?.alpha = (DIM_ALPHA * p.coerceIn(0f, 1f)).toInt()
+                    if (!revealed && p > 0.72f) {
+                        revealed = true
+                        revealAll(panel)
+                    }
+                },
+                onEnd = { settleOpen() },
+            )
+            openAnim?.start()
+            panel.postDelayed({ settleOpen() }, 1200)
+        }, 16)
     }
 
     private fun closeChat() {
-        if (!expanded) return
+        if (!expanded || morphing) return
         input?.clearFocus()
         runCatching {
             val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
             imm.hideSoftInputFromWindow(root?.windowToken, 0)
         }
+        val panel = panelView ?: return finishClose()
+        if (!settings.islandAnimate) return finishClose()
+
+        val to = pillScreenRect()
+        val targetLeft = panel.left.toFloat()
+        val targetTop = panel.top.toFloat()
+        val targetW = panel.width.coerceAtLeast(1).toFloat()
+        val targetH = panel.height.coerceAtLeast(1).toFloat()
+        val endScaleX = to.width() / targetW
+        val endScaleY = to.height() / targetH
+        val endShiftX = to.left - targetLeft
+        val endShiftY = to.top - targetTop
+        val dim = root?.background as? ColorDrawable
+
+        morphing = true
+        com.rose.assistant.CrashLog.write("island", "close start")
+        cellChildren(panel).forEach {
+            it.animate().alpha(0f).setDuration(110).start()
+        }
+
+        // Тот же сторож: если кадры оборвутся, панель всё равно свернётся.
+        fun settleClose() {
+            if (!morphing) return
+            com.rose.assistant.CrashLog.write("island", "close end")
+            finishClose()
+        }
+
+        openAnim?.cancel()
+        openAnim = SpringAnim(
+            spring = Spring(stiffness = 320f, damping = 0.95f),
+            durationScale = 0.9f,
+            onFrame = { p ->
+                panel.scaleX = lerp(1f, endScaleX, p)
+                panel.scaleY = lerp(1f, endScaleY, p)
+                panel.translationX = lerp(0f, endShiftX, p)
+                panel.translationY = lerp(0f, endShiftY, p)
+                dim?.alpha = (DIM_ALPHA * (1f - p.coerceIn(0f, 1f))).toInt()
+            },
+            onEnd = { settleClose() },
+        )
+        openAnim?.start()
+        panel.postDelayed({ settleClose() }, 1000)
+    }
+
+    private fun finishClose() {
+        morphing = false
         expanded = false
         build()
         scheduleAutoHide()
+    }
+
+    private fun cellChildren(view: ViewGroup): List<View> {
+        val out = ArrayList<View>(view.childCount)
+        for (index in 0 until view.childCount) out += view.getChildAt(index)
+        return out
+    }
+
+    /** Содержимое панели проявляется лесенкой, а не появляется всё сразу. */
+    private fun revealAll(panel: ViewGroup) {
+        val kids = cellChildren(panel)
+        if (!settings.islandAnimate) {
+            kids.forEach { it.alpha = 1f }
+            return
+        }
+        kids.forEachIndexed { index, child ->
+            child.animate().cancel()
+            child.alpha = 0f
+            child.translationY = dp(10).toFloat()
+            child.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(45L * index)
+                .setDuration(240)
+                .start()
+        }
     }
 
     private fun send(text: String) {
@@ -544,13 +786,13 @@ class IslandService : Service() {
         val trimX = dp(settings.islandTrimX)
         val trimY = dp(settings.islandTrimY)
         if (settings.islandCameraHome) {
-            // Дом — дырка фронтальной камеры. Центр берём у системы, поэтому
-            // на Pixel 6a капсула садится ровно на пунш, а не «примерно сверху».
-            // Верх ставим под вырезом: так она не закрывает часы и значки.
-            val center = cutoutRect()?.centerX() ?: (screenWidth() / 2)
-            val top = cutoutRect()?.bottom ?: statusBarHeight()
-            lp.x = (center - width / 2 + trimX).coerceIn(0, maxX)
-            lp.y = (top + trimY).coerceIn(-dp(24), (screenHeight() - height).coerceAtLeast(0))
+            // Дом — дырка фронтальной камеры: капсула накрывает вырез, и он
+            // утопает в чёрном, как у Dynamic Island. Центр берём у системы,
+            // поэтому на Pixel 6a она садится ровно на пунш.
+            lp.x = ((cutoutRect()?.centerX() ?: (screenWidth() / 2)) - width / 2 + trimX)
+                .coerceIn(0, maxX)
+            lp.y = (capsuleTop() + trimY)
+                .coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
         } else {
             lp.x = (screenWidth() * settings.islandX - width / 2f + trimX)
                 .toInt().coerceIn(0, maxX)
@@ -558,6 +800,34 @@ class IslandService : Service() {
                 .toInt().coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
         }
         runCatching { windowManager.updateViewLayout(view, lp) }
+    }
+
+    /** Где сейчас пилюля, в экранных координатах. Нужно морфу и закрытию. */
+    private fun pillScreenRect(): RectF {
+        val width = lastPillWidth.takeIf { it > 0 } ?: collapsedWidth()
+        val height = (lastPillHeight.takeIf { it > 0 } ?: dp(38))
+        val maxX = (screenWidth() - width).coerceAtLeast(0)
+        val trimX = dp(settings.islandTrimX)
+        val trimY = dp(settings.islandTrimY)
+        val left: Int
+        val top: Int
+        if (settings.islandCameraHome) {
+            left = ((cutoutRect()?.centerX() ?: (screenWidth() / 2)) - width / 2 + trimX)
+                .coerceIn(0, maxX)
+            top = (capsuleTop() + trimY)
+                .coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+        } else {
+            left = (screenWidth() * settings.islandX - width / 2f + trimX)
+                .toInt().coerceIn(0, maxX)
+            top = (screenHeight() * settings.islandY + trimY)
+                .toInt().coerceIn(0, (screenHeight() - height).coerceAtLeast(0))
+        }
+        return RectF(
+            left.toFloat(),
+            top.toFloat(),
+            (left + width).toFloat(),
+            (top + height).toFloat(),
+        )
     }
 
     /** Высота статус-бара: запасной дом, если система не отдала вырез. */
@@ -571,12 +841,15 @@ class IslandService : Service() {
         if (Build.VERSION.SDK_INT < 28) return null
         return try {
             val rects = root?.rootWindowInsets?.displayCutout?.boundingRects
-                ?: return null
-            // На телефонах с боковыми вырезами их несколько: берём самый
-            // верхний и ближайший к центру, то есть фронтальную камеру.
-            rects.minWithOrNull(
-                compareBy<android.graphics.Rect>({ it.top }, { abs(it.centerX() - screenWidth() / 2) }),
-            )
+            if (rects.isNullOrEmpty()) return null
+            val center = screenWidth() / 2
+            val best = rects.minByOrNull { abs(it.centerX() - center) } ?: return null
+            // Скруглённые углы дисплея Android тоже присылает как «вырезы»,
+            // только их центр у самой кромки. Настоящая камера (пунш или
+            // чёлка) стоит по центру, поэтому боковые «углы» игнорируем:
+            // иначе капсула уезжала в угол экрана.
+            if (abs(best.centerX() - center) > screenWidth() / 8) return null
+            best
         } catch (t: Throwable) {
             null
         }
@@ -600,7 +873,16 @@ class IslandService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
         }
-        runCatching { windowManager.updateViewLayout(view, lp) }
+        // Флаг NOT_FOCUSABLE нельзя поменять через updateViewLayout: Android
+        // читает его только при добавлении окна. Без пересоздания клавиатура
+        // в мини-чате не открывалась вовсе.
+        if (expanded != windowFocusable) {
+            windowFocusable = expanded
+            runCatching { windowManager.removeView(view) }
+            runCatching { windowManager.addView(view, lp) }
+        } else {
+            runCatching { windowManager.updateViewLayout(view, lp) }
+        }
         if (!expanded) view.post { applyPosition() }
     }
 
@@ -612,6 +894,7 @@ class IslandService : Service() {
                     status = rose.status,
                     partial = rose.partial,
                     banner = rose.banner,
+                    notice = rose.notice,
                     level = rose.level,
                     narration = rose.narration,
                     messages = rose.messages,
@@ -632,7 +915,8 @@ class IslandService : Service() {
         state = newState
         val styleChanged = newState.settings.islandStyle != settings.islandStyle ||
             newState.settings.islandSize != settings.islandSize ||
-            newState.settings.islandShowReply != settings.islandShowReply
+            newState.settings.islandShowReply != settings.islandShowReply ||
+            newState.settings.islandAnimate != settings.islandAnimate
         val widthChanged = newState.settings.islandWidthExtra != settings.islandWidthExtra
         val positionChanged =
             newState.settings.islandCameraHome != settings.islandCameraHome ||
@@ -644,9 +928,9 @@ class IslandService : Service() {
             return
         }
         if (widthChanged && !expanded) {
-            (panelView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-                params.width = collapsedWidth()
-                panelView?.layoutParams = params
+            (panelView?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.width = collapsedWidth()
+                panelView?.layoutParams = lp
             }
             panelView?.requestLayout()
             root?.post { applyPosition() }
@@ -654,19 +938,19 @@ class IslandService : Service() {
         if (positionChanged && !expanded) {
             root?.post { applyPosition() }
         }
-        panelView?.background = rounded(pillColor(), 26f, pillStroke())
+        panelView?.background = if (expanded) {
+            if (settings.islandCameraHome && cutoutRect() != null) {
+                roundedTopless(panelColor(), 22f, 0xFF5A1A28.toInt())
+            } else {
+                rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
+            }
+        } else {
+            rounded(pillColor(), 26f, pillStroke())
+        }
 
-        // Пилюля фиксированной ширины, а позицию пересчитываем только когда
-        // она реально поменялась. Раньше пересчёт шёл на каждый тик состояния
-        // (шаг, фраза, даже уровень громкости), и от длинных статусов пилюля
-        // ползла по экрану.
-        val moved = settings.islandX != lastIslandX || settings.islandY != lastIslandY
-        lastIslandX = settings.islandX
-        lastIslandY = settings.islandY
-        if (!expanded && moved) applyPosition()
+        val text = if (newState.notice.isNotBlank()) newState.notice else statusText(newState)
+        setStatusText(text)
 
-        val text = statusText(newState)
-        statusView?.text = text
         val emotion = emotionFor(newState)
         // Пилюля дышит в такт голосу: и когда слушает, и когда говорит.
         val voiceLevel = if (newState.status == RoseStatus.LISTENING ||
@@ -680,30 +964,47 @@ class IslandService : Service() {
         mascotView?.setState(emotion, voiceLevel, settings.islandAnimate)
 
         val listening = newState.status == RoseStatus.LISTENING
-        waveView?.visibility = if (listening) View.VISIBLE else View.GONE
-        waveView?.setLevel(if (listening) newState.level else 0f)
+        val speaking = newState.status == RoseStatus.SPEAKING
+        val thinkingNow = newState.status == RoseStatus.THINKING
+
+        // Эквалайзер вместо точек: 4 столбика пляшут в такт голосу.
+        if (listening || speaking) {
+            if (bars?.visibility != View.VISIBLE) bars?.visibility = View.VISIBLE
+            bars?.setLevel(if (listening) newState.level else (0.55f + voiceLevel * 0.45f))
+        } else {
+            if (bars?.visibility == View.VISIBLE) {
+                bars?.setLevel(0f)
+                bars?.visibility = View.GONE
+            }
+        }
+        dots?.visibility = if (thinkingNow) View.VISIBLE else View.GONE
+        if (thinkingNow) dots?.setAnimate(settings.islandAnimate)
 
         if (listening && previous?.status != RoseStatus.LISTENING && !expanded) {
-            popPill()
+            popPill(pulse = true)
+        }
+        if (speaking && previous?.status != RoseStatus.SPEAKING && !expanded) {
+            popPill(pulse = false)
         }
         if (!expanded) {
-            val target = if (listening || newState.status == RoseStatus.SPEAKING) {
-                1f + voiceLevel.coerceIn(0f, 1f) * 0.12f
+            val target = if (listening || speaking) {
+                1f + voiceLevel.coerceIn(0f, 1f) * 0.10f
             } else {
                 1f
             }
-            panelView?.animate()
-                ?.scaleX(target)
-                ?.scaleY(target)
-                ?.setDuration(110)
-                ?.setInterpolator(null)
-                ?.start()
+            if (abs((panelView?.scaleX ?: 1f) - target) > 0.01f) {
+                panelView?.animate()
+                    ?.scaleX(target)
+                    ?.scaleY(target)
+                    ?.setDuration(120)
+                    ?.start()
+            }
         }
 
         // Режим задачи: полоска шагов и кнопка стоп. В простое лишнего нет.
         val working = newState.taskActive
-        val busy = working || newState.status != RoseStatus.IDLE
-        stopView?.visibility = if (busy) View.VISIBLE else View.GONE
+        val busy = working || newState.status != RoseStatus.IDLE || newState.notice.isNotBlank()
+        setStopVisible(busy)
         progressRow?.visibility = if (working) View.VISIBLE else View.GONE
         val bounded = working && newState.taskMax > 0
         progressView?.visibility = if (bounded) View.VISIBLE else View.GONE
@@ -719,7 +1020,11 @@ class IslandService : Service() {
             "шаг ${newState.taskStep}"
         }
 
-        val notifText = if (newState.status == RoseStatus.LISTENING) "Слушаю…" else text
+        val notifText = when {
+            newState.notice.isNotBlank() -> newState.notice
+            newState.status == RoseStatus.LISTENING -> "Слушаю…"
+            else -> text
+        }
         updateNotification(notifText)
 
         if (expanded) {
@@ -747,7 +1052,65 @@ class IslandService : Service() {
         }
     }
 
+    /** Смена текста не дёргает пилюлю: старый текст гаснет, новый приходит. */
+    private fun setStatusText(text: String) {
+        val view = statusView ?: return
+        if (view.text.toString() == text) return
+        view.text = text
+        if (!settings.islandAnimate || expanded) return
+        view.animate().cancel()
+        view.alpha = 0.25f
+        view.translationY = dp(3).toFloat()
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(180)
+            .start()
+    }
+
+    private fun setStopVisible(show: Boolean) {
+        val view = stopView ?: return
+        if (show == stopShown) return
+        stopShown = show
+        view.animate().cancel()
+        if (show) {
+            view.visibility = View.VISIBLE
+            if (!settings.islandAnimate) return
+            view.alpha = 0f
+            view.scaleX = 0.4f
+            view.scaleY = 0.4f
+            SpringAnim(
+                spring = Spring(stiffness = 380f, damping = 0.6f),
+                durationScale = 0.7f,
+            ) { p ->
+                view.alpha = p.coerceIn(0f, 1f)
+                view.scaleX = lerp(0.4f, 1f, p)
+                view.scaleY = lerp(0.4f, 1f, p)
+            }.start()
+        } else {
+            if (!settings.islandAnimate) {
+                view.visibility = View.GONE
+                return
+            }
+            view.animate()
+                .alpha(0f)
+                .scaleX(0.4f)
+                .scaleY(0.4f)
+                .setDuration(140)
+                .withEndAction {
+                    if (!stopShown) {
+                        view.visibility = View.GONE
+                        view.alpha = 1f
+                        view.scaleX = 1f
+                        view.scaleY = 1f
+                    }
+                }
+                .start()
+        }
+    }
+
     private fun statusText(state: UiState): String {
+        if (!state.notice.isBlank()) return state.notice
         if (state.status == RoseStatus.SPEAKING && state.narration.isNotBlank()) {
             return state.narration
         }
@@ -790,19 +1153,81 @@ class IslandService : Service() {
         }
     }
 
+    /**
+     * Не перерисовываем историю целиком: доклеиваем только новые строки
+     * и даём им влететь снизу. Старые пузыри не мигают.
+     */
     private fun renderChat(state: UiState) {
         val list = chatList ?: return
-        list.removeAllViews()
         val messages = state.messages
-        for (message in messages) {
-            list.addView(messageRow(message))
+        if (list.childCount > messages.size) {
+            list.removeAllViews()
+            chatRows = 0
         }
+        for (index in chatRows until messages.size) {
+            val message = messages[index]
+            val row = messageRow(message)
+            list.addView(row)
+            if (settings.islandAnimate) {
+                row.alpha = 0f
+                row.translationY = dp(10).toFloat()
+                row.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(200)
+                    .start()
+            }
+        }
+        chatRows = messages.size
         if (!userScrolledUp) {
             scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+        }
+        fitChatHeight()
+    }
+
+    /** Максимальная высота истории: дальше она скроллится. */
+    private fun maxChatHeight(): Int = when (settings.islandSize.coerceIn(0, 2)) {
+        0 -> dp(220)
+        1 -> dp(280)
+        else -> dp(340)
+    }
+
+    /**
+     * Высота истории по содержимому, как у шторки: два сообщения — маленькая
+     * панель, длинная переписка — до предела и скролл. Растёт пружиной.
+     */
+    private fun fitChatHeight() {
+        val list = chatList ?: return
+        val scroller = scroll ?: return
+        val lp = scroller.layoutParams as? LinearLayout.LayoutParams ?: return
+        val padding = dp(8)
+        list.post {
+            val target = (list.height + padding).coerceIn(dp(46), maxChatHeight())
+            if (lp.height == target) return@post
+            if (!settings.islandAnimate) {
+                lp.height = target
+                scroller.layoutParams = lp
+                return@post
+            }
+            val from = lp.height.coerceAtLeast(dp(30))
+            SpringAnim(
+                spring = Spring(stiffness = 240f, damping = 1f),
+                durationScale = 0.9f,
+                onFrame = { p ->
+                    lp.height = (from + (target - from) * p).toInt()
+                    scroller.layoutParams = lp
+                },
+            ).start()
         }
     }
 
     private fun messageRow(message: UiMessage): View {
+        if (message.kind == "note") {
+            return label(message.text, 9f, 0xFF7A6068.toInt()).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (message.fromUser) Gravity.END else Gravity.START
@@ -835,7 +1260,7 @@ class IslandService : Service() {
         hideJob = scope.launch {
             delay(settings.islandAutoHide * 1000L)
             if (input?.hasFocus() == true || input?.text?.isNotBlank() == true) return@launch
-            if (expanded) closeChat()
+            if (expanded && !morphing) closeChat()
         }
     }
 
@@ -849,7 +1274,7 @@ class IslandService : Service() {
         roamJob = scope.launch {
             while (isActive) {
                 delay(Random.nextLong(20_000L, 40_000L))
-                if (expanded || !settings.islandRoam) continue
+                if (expanded || morphing || !settings.islandRoam) continue
                 if (System.currentTimeMillis() < roamPausedUntil) continue
                 if (rose.status != RoseStatus.IDLE) continue
                 val view = root ?: continue
@@ -861,7 +1286,7 @@ class IslandService : Service() {
                 val bottomY = (screenHeight() - height - dp(90)).coerceAtLeast(topY)
                 val x = Random.nextBoolean().let { if (it) marginX else screenWidth() - width - marginX }
                 val y = Random.nextBoolean().let { if (it) topY else bottomY }
-                animateTo(
+                glideTo(
                     x.coerceIn(0, (screenWidth() - width).coerceAtLeast(0)),
                     y.coerceIn(0, (screenHeight() - height).coerceAtLeast(0)),
                 )
@@ -869,20 +1294,25 @@ class IslandService : Service() {
         }
     }
 
-    private suspend fun animateTo(targetX: Int, targetY: Int) {
+    /** Переезд по экрану одной пружиной, а не восемнадцатью шагами по 45 мс. */
+    private fun glideTo(targetX: Int, targetY: Int) {
         val view = root ?: return
         val lp = params ?: return
         if (expanded) return
         val startX = lp.x
         val startY = lp.y
-        val steps = 18
-        for (index in 1..steps) {
-            val fraction = index / steps.toFloat()
-            lp.x = (startX + (targetX - startX) * fraction).toInt()
-            lp.y = (startY + (targetY - startY) * fraction).toInt()
-            runCatching { windowManager.updateViewLayout(view, lp) }
-            delay(45)
+        roamAnim?.cancel()
+        roamAnim = SpringAnim(
+            spring = Spring(stiffness = 90f, damping = 0.95f),
+            durationScale = 1f,
+        ) { p ->
+            if (!expanded) {
+                lp.x = (startX + (targetX - startX) * p).roundToInt()
+                lp.y = (startY + (targetY - startY) * p).roundToInt()
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
         }
+        roamAnim?.start()
     }
 
     private fun updateNotification(text: String) {
@@ -914,17 +1344,19 @@ class IslandService : Service() {
     }
 
     /**
-     * Свёрнутая пилюля дома на камере почти чёрная: сливается с пуншем, как
-     * Dynamic Island. Вне камеры — обычный тёмно-винный цвет панели.
+     * Свёрнутая капсула дома на камере — непрозрачный чёрный: дырка выреза
+     * должна утонуть в ней, как у Dynamic Island. Полупрозрачная капсула
+     * показывала бы обои вокруг камеры и «слипания» не было бы.
+     * Вне камеры — обычный тёмно-винный цвет панели.
      */
     private fun pillColor(): Int {
-        if (!settings.islandCameraHome) return panelColor()
-        val alpha = (settings.islandOpacity.coerceIn(0.5f, 1f) * 255).toInt()
-        return (alpha shl 24) or 0x07050A
+        if (settings.islandCameraHome) return Color.BLACK
+        return panelColor()
     }
 
+    /** Обводка капсулы на камере тоже чёрная: рамка разбивала бы силуэт. */
     private fun pillStroke(): Int =
-        if (settings.islandCameraHome) 0xFF201A26.toInt() else 0xFF5A1A28.toInt()
+        if (settings.islandCameraHome) Color.BLACK else 0xFF5A1A28.toInt()
 
     private fun label(text: String, size: Float, color: Int = 0xFFF1E4E7.toInt()) =
         TextView(this).apply {
@@ -954,6 +1386,19 @@ class IslandService : Service() {
             if (stroke != 0) setStroke(dp(1), stroke)
         }
 
+    /**
+     * Прямые верхние углы и скруглённые нижние: раскрытая панель на камере
+     * выглядит как шторка, спускающаяся от кромки экрана, а не как карточка.
+     */
+    private fun roundedTopless(color: Int, bottomRadiusDp: Float, stroke: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            val r = dp(bottomRadiusDp).toFloat()
+            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            if (stroke != 0) setStroke(dp(1), stroke)
+        }
+
     private fun screenWidth(): Int = resources.displayMetrics.widthPixels
     private fun screenHeight(): Int = resources.displayMetrics.heightPixels
 
@@ -970,6 +1415,8 @@ class IslandService : Service() {
         observer?.cancel()
         roamJob?.cancel()
         hideJob?.cancel()
+        roamAnim?.cancel()
+        openAnim?.cancel()
         scope.cancel()
         root?.let { view -> runCatching { windowManager.removeView(view) } }
         root = null
@@ -982,6 +1429,7 @@ class IslandService : Service() {
         val status: RoseStatus,
         val partial: String,
         val banner: String?,
+        val notice: String,
         val level: Float,
         val narration: String,
         val messages: List<UiMessage>,
@@ -991,53 +1439,92 @@ class IslandService : Service() {
         val taskMax: Int,
     ) {
         val lastReply: String?
-            get() = messages.lastOrNull { !it.fromUser }?.text
+            get() = messages.lastOrNull { !it.fromUser && it.kind != "note" }?.text
     }
 
-    /** Живые точки громкости внутри пилюли: дышат в такт голосу. */
-    private inner class WaveDotsView(context: android.content.Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF5C74.toInt() }
-        private var level = 0f
-        private var clock = 0f
-        private val ticker = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1200
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                clock = it.animatedValue as Float
-                invalidate()
-            }
+    /** Эквалайзер внутри пилюли: четыре столбика пляшут в такт голосу. */
+    private inner class VoiceBarsView(context: android.content.Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFF5C74.toInt()
         }
+        private var target = 0f
+        private val currents = FloatArray(BARS)
+        private var animate = true
 
         fun setLevel(value: Float) {
-            level = value.coerceIn(0f, 1f)
+            target = value.coerceIn(0f, 1f)
             invalidate()
         }
 
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            if (!ticker.isStarted) ticker.start()
-        }
-
-        override fun onDetachedFromWindow() {
-            ticker.cancel()
-            super.onDetachedFromWindow()
+        fun setAnimate(value: Boolean) {
+            animate = value
         }
 
         override fun onDraw(canvas: Canvas) {
             val h = height.toFloat()
             val w = width.toFloat()
             if (h <= 0f || w <= 0f) return
-            val power = level
-            val count = 5
-            val step = w / (count + 1)
-            paint.alpha = (90 + 150 * power).toInt().coerceIn(0, 255)
-            for (index in 0 until count) {
-                val phase = sin(clock * 6.28f + index * 0.9f) * 0.5f + 0.5f
-                val radius = w * (0.035f + 0.075f * power * phase)
-                val x = step * (index + 1)
-                val y = h / 2f + (phase - 0.5f) * power * h * 0.55f
-                canvas.drawCircle(x, y, radius.coerceAtLeast(w * 0.03f), paint)
+            val time = System.currentTimeMillis() / 1000f
+            val slot = w / BARS
+            val barWidth = slot * 0.42f
+            var alive = target > 0.01f
+            for (index in 0 until BARS) {
+                val wave = if (animate) {
+                    0.5f + 0.5f * sin(time * 7.5f + index * 1.15f)
+                } else {
+                    0.7f
+                }
+                val goal = target * (0.25f + 0.75f * wave)
+                currents[index] += (goal - currents[index]) * 0.3f
+                if (currents[index] > 0.01f) alive = true
+                val barHeight = h * (0.16f + 0.84f * currents[index])
+                val left = slot * index + (slot - barWidth) / 2f
+                val top = (h - barHeight) / 2f
+                paint.alpha = (120 + 135 * currents[index]).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(
+                    left,
+                    top,
+                    left + barWidth,
+                    top + barHeight,
+                    barWidth / 2f,
+                    barWidth / 2f,
+                    paint,
+                )
             }
+            if (alive) postInvalidateDelayed(33)
+        }
+    }
+
+    /** Три точки «думаю»: дышат по очереди, как у живой собеседницы. */
+    private inner class ThinkingDotsView(context: android.content.Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE24A64.toInt()
+        }
+        private var animate = true
+
+        fun setAnimate(value: Boolean) {
+            animate = value
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val h = height.toFloat()
+            val w = width.toFloat()
+            if (h <= 0f || w <= 0f) return
+            val time = System.currentTimeMillis() / 1000f
+            val radius = h * 0.11f
+            val slot = w / 3f
+            for (index in 0 until 3) {
+                val phase = if (animate) {
+                    0.5f + 0.5f * sin(time * 6f - index * 0.9f)
+                } else {
+                    0.7f
+                }
+                val cy = h / 2f - (phase - 0.5f) * h * 0.35f
+                paint.alpha = (90 + 165 * phase).toInt().coerceIn(0, 255)
+                canvas.drawCircle(slot * (index + 0.5f), cy, radius, paint)
+            }
+            postInvalidateDelayed(50)
         }
     }
 
@@ -1061,6 +1548,8 @@ class IslandService : Service() {
         private const val CHANNEL = "rose_island"
         private const val NOTIFICATION_ID = 7321
         private const val ACTION_WAKE = "com.rose.assistant.island.action.WAKE"
+        private const val DIM_ALPHA = 84
+        private const val BARS = 4
 
         @Volatile private var running = false
 

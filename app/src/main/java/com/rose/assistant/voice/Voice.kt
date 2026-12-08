@@ -100,4 +100,15 @@ object Voice {
         PiperEngine.stop()
         lastContext?.let { WakeWordService.resumeMic(it) }
     }
+
+    /**
+     * Прогреть живой голос в фоне: модель грузится с диска не в момент
+     * первого ответа, а пока Rose ещё молчит. Тихо и без последствий.
+     */
+    fun preload(context: Context, settings: RoseSettings) {
+        if (settings.voiceMode == VOICE_SYSTEM) return
+        if (PiperEngine.TEMPORARILY_DISABLED) return
+        if (!VoiceFiles.installedFor(context, settings.voiceMode)) return
+        PiperEngine.preload(context.applicationContext, PiperVoice.of(settings.voiceMode))
+    }
 }

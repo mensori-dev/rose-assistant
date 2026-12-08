@@ -157,6 +157,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     var narration by mutableStateOf("")
         private set
 
+    /**
+     * Короткая весть на пару секунд: «Замолчала», «Остановила». Живёт только
+     * в островке и ничего не пишет в переписку, чтобы стоп был тихим.
+     */
+    var notice by mutableStateOf("")
+        private set
+
     /** Задача идёт прямо сейчас: островок показывает шаги и кнопку стоп. */
     var taskActive by mutableStateOf(false)
         private set
@@ -194,6 +201,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Текущая команда глаз/рук и текущий ответ модели: их можно остановить. */
     private var eyesJob: Job? = null
     private var replyJob: Job? = null
+
+    /** Весть в островке гаснет сама, её таймер живёт здесь. */
+    private var noticeJob: Job? = null
 
     /** Абсолютный путь к приложенному фото, которое ещё не отправлено. */
     var pendingImage by mutableStateOf<String?>(null)
@@ -835,11 +845,36 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Кнопка стоп на островке: обрывает шаги, речь и диктовку. Если ничего
      * не происходит, молчим: кнопки в простое и так не видно.
+     *
+     * 08.12: стоп больше не отвечает голосом. Раньше он глушил речь и тут же
+     * говорил «Стою.», из-за чего казалось, что кнопка не работает. Теперь
+     * во время речи просто тишина, а во время задачи тихая весть в пилюле.
      */
     fun requestStop() {
-        if (status == RoseStatus.IDLE && !taskActive && partial.isBlank()) return
+        if (status == RoseStatus.IDLE && !taskActive && partial.isBlank() && notice.isBlank()) return
+        val wasTask = taskActive || status == RoseStatus.THINKING
+        val wasSpeaking = status == RoseStatus.SPEAKING
         stopEverything()
-        answerTo("стоп", "Стою.")
+        when {
+            wasTask -> flashNotice("Остановила")
+            wasSpeaking -> flashNotice("Замолчала")
+        }
+    }
+
+    /** Весть в островке на пару секунд, потом сама гаснет. */
+    private fun flashNotice(text: String) {
+        notice = text
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(2400)
+            notice = ""
+        }
+    }
+
+    /** Новая команда: старая весть «Замолчала» больше не нужна. */
+    private fun clearNotice() {
+        noticeJob?.cancel()
+        if (notice.isNotEmpty()) notice = ""
     }
 
     /**
@@ -935,6 +970,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         banner = null
+        clearNotice()
         partial = ""
         level = 0f
         WakeWordService.pauseMic(getApplication())
@@ -2640,6 +2676,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         pendingImage = null
+        clearNotice()
         status = RoseStatus.THINKING
         replyJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) {
@@ -2651,6 +2688,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
             appendMessage(userRow)
             val runMemory = bumpMemoryCounter()
+            // Если фото смотрела запасная модель, честно помечаем это в ленте.
+            var visionBy: String? = null
             try {
                 val reply = withContext(Dispatchers.IO) {
                     val block = memory.promptBlock()
@@ -2661,9 +2700,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                             personality = settings.personality + "\n\n" + block,
                         )
                     }
-                    client.complete(promptSettings, conversation(), sessionId = goSessionId)
+                    client.complete(
+                        settings = promptSettings,
+                        history = conversation(),
+                        sessionId = goSessionId,
+                        onModelSwitched = { visionBy = it },
+                    )
                 }
                 val clean = cleanReply(reply)
+                visionBy?.let { model ->
+                    val noteRow = withContext(Dispatchers.IO) {
+                        chat.insert(fromUser = false, text = "фото смотрела $model", kind = "note")
+                    }
+                    appendMessage(noteRow)
+                }
                 val roseRow = withContext(Dispatchers.IO) {
                     chat.insert(fromUser = false, text = clean)
                 }
