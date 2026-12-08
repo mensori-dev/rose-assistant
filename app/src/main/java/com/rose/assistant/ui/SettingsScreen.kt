@@ -1098,6 +1098,22 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
+            SwitchLine(
+                label = "Понимать живые команды",
+                checked = settings.smartCommands,
+                onChange = { value ->
+                    vm.updateSettings { it.copy(smartCommands = value) }
+                },
+            )
+            Text(
+                text = "Тогда можно сказать как человеку: «напиши маме в ватсапе, что " +
+                    "опаздываю», «что мне написали в телеге», «открой тикток и пролистай 5». " +
+                    "Опасное всё равно спросит «да» или «нет». Выключено — Rose понимает " +
+                    "только короткие команды вроде «открой ютуб».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+            )
 
             CollapsibleHeader(
                 text = "Островок и аватар",

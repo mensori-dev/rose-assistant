@@ -40,6 +40,8 @@ data class RoseSettings(
     /** Озвучивать каждый шаг и комментировать экран. */
     val narrateSteps: Boolean = true,
     val liveVision: Boolean = true,
+    /** Понимать живые просьбы вроде «напиши маме, что опаздываю». */
+    val smartCommands: Boolean = true,
     /** Своё распознавание речи на телефоне: без Google и его писков. */
     val offlineAsr: Boolean = true,
     /** GitHub для вайбкодинга с телефона: токен, репозиторий, ветка. */
@@ -90,10 +92,12 @@ const val ROSE_CAPABILITIES: String =
         "<приложение>», «запусти <приложение>», «пролистай 10», «покажи " +
         "приложения», «прочитай экран», «посмотри на экран» (снимок и зрение " +
         "модели), «проверь ВК», «проверь ватсап», «есть уведомления?», «нажми " +
-        "<текст>», «напиши в поле <текст>», «отправь», «назад», «стоп». Свои " +
-        "названия: «запомни: тикток это MargyT». Напоминания, будильники и таймеры " +
-        "тоже разбирает приложение, а не ты: «напомни в 18:30 …», «разбуди в 7:00», " +
-        "«таймер на 10 минут». Если человек просит сделать " +
+        "<текст>», «напиши в поле <текст>», «отправь», «назад», «стоп». Живые " +
+        "просьбы тоже понимаешь: «напиши маме в ватсапе, что опаздываю», «что мне " +
+        "написали в телеге» — разбираешь сама, без подсказок. Напоминания, " +
+        "будильники и таймеры тоже разбирает приложение, а не ты: «напомни в " +
+        "18:30 …», «разбуди в 7:00», «таймер на 10 минут». Свои названия: " +
+        "«запомни: тикток это MargyT». Если человек просит сделать " +
         "что-то из этого, не говори, что не умеешь или не видишь приложения. " +
         "Подскажи команду, например: «Скажи „открой тикток“, и я открою». Не " +
         "выдумывай, что уже сделала: пока экран не прочитан по команде, ты его " +
@@ -150,6 +154,7 @@ class SettingsStore(context: Context) {
             visionModel = prefs.getString(KEY_VISION_MODEL, "") ?: "",
             narrateSteps = prefs.getBoolean(KEY_NARRATE, true),
             liveVision = prefs.getBoolean(KEY_LIVE_VISION, true),
+            smartCommands = prefs.getBoolean(KEY_SMART_COMMANDS, true),
             offlineAsr = prefs.getBoolean(KEY_OFFLINE_ASR, true),
             githubToken = prefs.getString(KEY_GH_TOKEN, "") ?: "",
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
@@ -232,6 +237,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_VISION_MODEL, settings.visionModel)
             .putBoolean(KEY_NARRATE, settings.narrateSteps)
             .putBoolean(KEY_LIVE_VISION, settings.liveVision)
+            .putBoolean(KEY_SMART_COMMANDS, settings.smartCommands)
             .putBoolean(KEY_OFFLINE_ASR, settings.offlineAsr)
             .putString(KEY_GH_TOKEN, settings.githubToken)
             .putString(KEY_GH_REPO, settings.githubRepo)
@@ -268,6 +274,7 @@ class SettingsStore(context: Context) {
         const val KEY_VISION_MODEL = "vision_model"
         const val KEY_NARRATE = "narrate_steps"
         const val KEY_LIVE_VISION = "live_vision"
+        const val KEY_SMART_COMMANDS = "smart_commands"
         const val KEY_OFFLINE_ASR = "offline_asr"
         const val KEY_GH_TOKEN = "github_token"
         const val KEY_GH_REPO = "github_repo"
