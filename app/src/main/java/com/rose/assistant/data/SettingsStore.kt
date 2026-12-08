@@ -16,6 +16,8 @@ data class RoseSettings(
     val voiceMode: String = VOICE_SYSTEM,
     val readIncoming: Boolean = false,
     val readDigest: Boolean = false,
+    /** Проговаривать напоминания голосом в момент срабатывания. */
+    val readReminders: Boolean = true,
     val wakeEnabled: Boolean = false,
     /** Островок с лицом поверх других приложений. */
     val islandEnabled: Boolean = false,
@@ -89,7 +91,9 @@ const val ROSE_CAPABILITIES: String =
         "приложения», «прочитай экран», «посмотри на экран» (снимок и зрение " +
         "модели), «проверь ВК», «проверь ватсап», «есть уведомления?», «нажми " +
         "<текст>», «напиши в поле <текст>», «отправь», «назад», «стоп». Свои " +
-        "названия: «запомни: тикток это MargyT». Если человек просит сделать " +
+        "названия: «запомни: тикток это MargyT». Напоминания, будильники и таймеры " +
+        "тоже разбирает приложение, а не ты: «напомни в 18:30 …», «разбуди в 7:00», " +
+        "«таймер на 10 минут». Если человек просит сделать " +
         "что-то из этого, не говори, что не умеешь или не видишь приложения. " +
         "Подскажи команду, например: «Скажи „открой тикток“, и я открою». Не " +
         "выдумывай, что уже сделала: пока экран не прочитан по команде, ты его " +
@@ -130,6 +134,7 @@ class SettingsStore(context: Context) {
             voiceMode = voiceMode,
             readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
+            readReminders = prefs.getBoolean(KEY_READ_REMINDERS, true),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
             islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
             islandStyle = prefs.getString(KEY_ISLAND_STYLE, ISLAND_LIMIT) ?: ISLAND_LIMIT,
@@ -211,6 +216,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_VOICE_MODE, settings.voiceMode)
             .putBoolean(KEY_READ_INCOMING, settings.readIncoming)
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
+            .putBoolean(KEY_READ_REMINDERS, settings.readReminders)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
             .putBoolean(KEY_ISLAND, settings.islandEnabled)
             .putString(KEY_ISLAND_STYLE, settings.islandStyle)
@@ -245,6 +251,7 @@ class SettingsStore(context: Context) {
         const val KEY_VOICE_MODE = "voice_mode"
         const val KEY_READ_INCOMING = "read_incoming"
         const val KEY_READ_DIGEST = "read_digest"
+        const val KEY_READ_REMINDERS = "read_reminders"
         const val KEY_WAKE = "wake_enabled"
         const val KEY_ISLAND = "island_enabled"
         const val KEY_ISLAND_STYLE = "island_style"

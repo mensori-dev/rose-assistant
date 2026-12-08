@@ -15,11 +15,13 @@ object RoseNotifications {
 
     const val CHANNEL_AUTO = "rose_auto"
     const val CHANNEL_WATCH = "rose_watch"
+    const val CHANNEL_REMINDERS = "rose_reminders"
     const val ID_BATCH_READY = 41
     const val ID_BATCH_PROGRESS = 40
     const val ID_BATCH_EMPTY = 42
     const val ID_BATCH_FAILED = 43
     const val ID_WATCH = 44
+    const val ID_REMINDER_BASE = 500
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -59,6 +61,49 @@ object RoseNotifications {
     fun post(context: Context, id: Int, title: String, text: String) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         NotificationManagerCompat.from(context).notify(id, builder(context, title, text).build())
+    }
+
+    /** Напоминание: громкое уведомление со звуком, отдельное на каждое. */
+    fun postReminder(context: Context, reminderId: Long, title: String, text: String) {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        ensureReminderChannel(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            ID_REMINDER_BASE + reminderId.toInt(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context)
+            .notify(ID_REMINDER_BASE + (reminderId % 1000).toInt(), notification)
+    }
+
+    fun ensureReminderChannel(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_REMINDERS) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_REMINDERS,
+                    "Напоминания",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "«Напомни в 18:30 …»: уведомление и голос"
+                    enableVibration(true)
+                },
+            )
+        }
     }
 
     /** Тихий обход: без звука, одно обновляемое уведомление вместо стопки. */

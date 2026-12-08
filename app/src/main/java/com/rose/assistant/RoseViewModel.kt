@@ -22,6 +22,8 @@ import com.rose.assistant.automation.ApkInstaller
 import com.rose.assistant.automation.BatchService
 import com.rose.assistant.automation.DangerousActions
 import com.rose.assistant.automation.InstalledApps
+import com.rose.assistant.automation.PhoneClock
+import com.rose.assistant.automation.ReminderScheduler
 import com.rose.assistant.automation.RoseApp
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.automation.Scenario
@@ -37,6 +39,9 @@ import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.data.reminders.Reminder
+import com.rose.assistant.data.reminders.ReminderStore
+import com.rose.assistant.data.reminders.TimeParser
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.IslandService
 import com.rose.assistant.vision.ScreenNarrator
@@ -94,6 +99,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Растёт при правках сценариев, чтобы раздел настроек перерисовался. */
     var scenarioRevision by mutableStateOf(0)
+        private set
+
+    /** Растёт при правках напоминаний. */
+    var reminderRevision by mutableStateOf(0)
         private set
 
     var status by mutableStateOf(RoseStatus.IDLE)
@@ -513,6 +522,39 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         scenarioRevision++
     }
 
+    // ---------- Напоминания, будильники и таймеры ----------
+
+    fun reminders(): List<Reminder> =
+        runCatching { ReminderStore(getApplication()).upcoming() }.getOrDefault(emptyList())
+
+    fun allReminders(): List<Reminder> =
+        runCatching { ReminderStore(getApplication()).all() }.getOrDefault(emptyList())
+
+    fun reminderLabel(reminder: Reminder): String = reminder.label()
+
+    fun deleteReminder(id: Long) {
+        ReminderStore(getApplication()).delete(id)
+        ReminderScheduler.cancel(getApplication(), id)
+        reminderRevision++
+    }
+
+    fun deleteAllReminders() {
+        val store = ReminderStore(getApplication())
+        store.all().forEach { ReminderScheduler.cancel(getApplication(), it.id) }
+        store.deleteAll()
+        reminderRevision++
+    }
+
+    fun reminderSummary(): String {
+        val list = reminders()
+        if (list.isEmpty()) return "Напоминаний пока нет."
+        val lines = list.take(8).joinToString("\n") { reminder ->
+            "• ${reminder.label()}: ${reminder.text}"
+        }
+        val tail = if (list.size > 8) "\nИ ещё ${list.size - 8}." else ""
+        return "Напоминания:\n$lines$tail"
+    }
+
     /** Кнопка «Запустить сейчас» в настройках. */
     fun runScenarioNow(id: Long) {
         val store = ScenarioStore(getApplication())
@@ -844,6 +886,123 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 return true
             }
+        }
+
+        // ---------- Напоминания, будильники и таймеры ----------
+        val wantsReminderList = body == "напоминания" || body == "мои напоминания" ||
+            body.contains("покажи напоминания") || body.contains("какие напоминания") ||
+            body.contains("список напоминаний") || body.contains("что мне напомнить") ||
+            body.contains("что напоминать") || body.contains("что у меня по напоминаниям")
+        if (wantsReminderList) {
+            replyAction(raw) { reminderSummary() }
+            return true
+        }
+
+        Regex("^(отмени|удали|убери)\\s+(все\\s+)?напоминани\\p{L}*\\s*(?:про|об|о)?\\s*(.*)$")
+            .find(body)?.let { match ->
+                val all = match.groupValues[2].isNotBlank()
+                val query = match.groupValues[3].trim()
+                val store = ReminderStore(getApplication())
+                when {
+                    all -> {
+                        store.all().forEach { ReminderScheduler.cancel(getApplication(), it.id) }
+                        store.deleteAll()
+                        reminderRevision++
+                        answer("Убрала все напоминания.")
+                    }
+                    query.isBlank() -> {
+                        val list = store.upcoming()
+                        if (list.isEmpty()) {
+                            answer("Напоминаний нет.")
+                        } else {
+                            val names = list.take(4).joinToString("; ") { it.text }
+                            answer("Какое убрать? Есть: $names. Скажи «убери напоминание про …».")
+                        }
+                    }
+                    else -> {
+                        val list = store.all()
+                        val found = list.firstOrNull {
+                            val text = it.text.lowercase(Locale.ROOT)
+                            text.contains(query) || query.contains(text)
+                        }
+                        if (found == null) {
+                            answer("Не нашла напоминание про «$query».")
+                        } else {
+                            ReminderScheduler.cancel(getApplication(), found.id)
+                            store.delete(found.id)
+                            reminderRevision++
+                            answer("Убрала: ${found.text}.")
+                        }
+                    }
+                }
+                return true
+            }
+
+        val timerLike = body.contains("таймер") || body.startsWith("засеки") ||
+            body.startsWith("отсчитай")
+        if (timerLike) {
+            if (body.startsWith("отмени") || body.startsWith("убери") ||
+                body.startsWith("выключи") || body.startsWith("останови")
+            ) {
+                answer("Таймер отменяется кнопкой «Стоп» в приложении часов.")
+                return true
+            }
+            val seconds = TimeParser.parseDuration(raw)
+            if (seconds == null || seconds <= 0) {
+                answer("Скажи сколько: «таймер на 10 минут» или «засеки полчаса».")
+            } else if (PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
+                answer("Таймер на ${TimeParser.durationText(seconds)}.")
+            } else {
+                answer("Не нашла приложение часов, чтобы поставить таймер.")
+            }
+            return true
+        }
+
+        val alarmLike = body.startsWith("разбуди") ||
+            (body.contains("будильник") &&
+                listOf("поставь", "заведи", "включи", "создай", "установи")
+                    .any { body.startsWith(it) })
+        if (alarmLike) {
+            val clock = TimeParser.parseClock(raw)
+            if (clock == null) {
+                answer("Скажи время: «разбуди в 7:30» или «поставь будильник на 7 утра».")
+            } else if (PhoneClock.setAlarm(getApplication(), clock.hour, clock.minute, "Rose")) {
+                answer("Будильник на ${TimeParser.clockText(clock)} поставила.")
+            } else {
+                answer("Не нашла приложение часов, чтобы поставить будильник.")
+            }
+            return true
+        }
+        if (body.contains("будильник") &&
+            (body.startsWith("выключи") || body.startsWith("отключи") || body.startsWith("убери"))
+        ) {
+            answer("Будильники выключаются в приложении часов. Ставить голосом я умею, а гасить нет.")
+            return true
+        }
+
+        if (body.startsWith("напомни") || body.startsWith("напомнить") ||
+            body.startsWith("поставь напоминание") || body.startsWith("создай напоминание")
+        ) {
+            val commandRaw = raw.replaceFirst(
+                Regex("^\\s*роуз[,\\s!.]*", RegexOption.IGNORE_CASE),
+                "",
+            )
+            val parsed = TimeParser.parseReminder(commandRaw)
+            if (parsed == null) {
+                answer(
+                    "Скажи когда: «напомни в 18:30 купить хлеб», «напомни через час …» " +
+                        "или «каждый день в 8:00 …».",
+                )
+            } else {
+                val store = ReminderStore(getApplication())
+                val id = store.insert(
+                    Reminder(text = parsed.task, at = parsed.at, repeat = parsed.repeat),
+                )
+                store.byId(id)?.let { ReminderScheduler.schedule(getApplication(), it, store) }
+                reminderRevision++
+                answer("Напомню ${TimeParser.describe(parsed.at, parsed.repeat)}: ${parsed.task}.")
+            }
+            return true
         }
 
         // ---------- Обход сообщений и расписание ----------
@@ -1331,9 +1490,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun capabilitiesAnswer(): String =
         "Умею открывать любое приложение на телефоне, читать экран, нажимать по тексту, " +
             "печатать, листать, отправлять с подтверждением, смотреть уведомления и делать " +
-            "снимок экрана. Ещё собираю партии и лиды, правлю код в GitHub и прогоняю обход " +
-            "сообщений по расписанию: скажи «проверяй каждые 30 минут с 9 до 22», а «чек» " +
-            "запустит его сразу."
+            "снимок экрана. Ставлю напоминания («напомни в 18:30 …»), будильники " +
+            "(«разбуди в 7:00») и таймеры («таймер на 10 минут»). Ещё собираю партии и " +
+            "лиды, правлю код в GitHub и прогоняю обход сообщений по расписанию: скажи " +
+            "«проверяй каждые 30 минут с 9 до 22», а «чек» запустит его сразу."
 
     private fun stripMarkdown(text: String): String {
         var clean = text

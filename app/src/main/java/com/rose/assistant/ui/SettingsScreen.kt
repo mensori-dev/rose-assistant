@@ -181,6 +181,7 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     "Живой" to "Живой режим",
                     "Обход" to "Сценарии",
                     "Память" to "Память",
+                    "Напоминания" to "Напоминания",
                     "Экран" to "Экран и руки",
                     "Островок" to "Островок и аватар",
                     "Код" to "Код на телефоне",
@@ -769,6 +770,68 @@ fun SettingsScreen(vm: RoseViewModel, onBack: () -> Unit) {
             }
             if (facts.isNotEmpty()) {
                 TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
+            }
+
+            SectionTitle("Напоминания", Modifier.bringIntoViewRequester(anchor("Напоминания")))
+
+            Text(
+                text = "Скажи «напомни в 18:30 купить хлеб», «напомни через час …», " +
+                    "«каждый день в 8:00 …», «разбуди в 7:00» или «таймер на 10 минут». " +
+                    "Напоминание придёт уведомлением и голосом, даже когда Rose закрыта.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Проговаривать голосом",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = settings.readReminders,
+                    onCheckedChange = { enabled ->
+                        vm.updateSettings { it.copy(readReminders = enabled) }
+                    },
+                )
+            }
+            val reminders = remember(vm.reminderRevision) { vm.reminders() }
+            if (reminders.isEmpty()) {
+                Text(
+                    text = "Пока пусто.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                )
+            }
+            reminders.forEach { reminder ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = reminder.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+                        )
+                        Text(
+                            text = vm.reminderLabel(reminder),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+                        )
+                    }
+                    TextButton(onClick = { vm.deleteReminder(reminder.id) }) { Text("×") }
+                }
+            }
+            if (reminders.isNotEmpty()) {
+                TextButton(onClick = vm::deleteAllReminders) { Text("Убрать все") }
             }
 
             SectionTitle("Сценарии", Modifier.bringIntoViewRequester(anchor("Сценарии")))
