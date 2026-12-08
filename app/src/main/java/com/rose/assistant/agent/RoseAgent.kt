@@ -2,6 +2,7 @@ package com.rose.assistant.agent
 
 import android.content.Context
 import com.rose.assistant.api.ChatClient
+import com.rose.assistant.api.ChatException
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.DangerousActions
 import com.rose.assistant.automation.InstalledApps
@@ -96,12 +97,18 @@ class RoseAgent(
             } else {
                 history
             }
-            val reply = client.complete(
-                settings = agentSettings,
-                history = recent + stepPrompt,
-                sessionId = sessionId,
-                capabilities = null,
-            )
+            val reply = try {
+                askModel(agentSettings, recent + stepPrompt)
+            } catch (e: ChatException) {
+                // Модель отказала на середине: не притворяемся, что всё вышло,
+                // но и не теряем то, что уже сделано.
+                return buildString {
+                    append("Остановилась: ").append(e.message ?: "модель не ответила.")
+                    if (successes > 0) {
+                        append(" Успела сделать шагов: ").append(successes).append('.')
+                    }
+                }
+            }
             history += ChatMessage(role = "assistant", content = reply)
 
             val action = parse(reply)
@@ -186,6 +193,43 @@ class RoseAgent(
         } else {
             "Остановилась. Проверь экран: что успела, то сделала."
         }
+    }
+
+    /**
+     * Запрос одного шага с повтором на временный сбой. Прокси иногда отдаёт
+     * пустой ответ или обрывает связь, и раньше агент умирал с первого раза.
+     * Постоянные ошибки (ключ, адрес, «не вижу картинку») не повторяем.
+     */
+    private suspend fun askModel(
+        settings: RoseSettings,
+        history: List<ChatMessage>,
+    ): String {
+        var lastError: ChatException? = null
+        for (attempt in 1..MAX_ATTEMPTS) {
+            try {
+                return client.complete(
+                    settings = settings,
+                    history = history,
+                    sessionId = sessionId,
+                    capabilities = null,
+                )
+            } catch (e: ChatException) {
+                lastError = e
+                if (!isTransient(e.message) || attempt == MAX_ATTEMPTS) break
+                delay(800L * attempt)
+            }
+        }
+        throw lastError ?: ChatException("Модель не ответила.")
+    }
+
+    /** Сбой, который лечится повтором, а не настройками. */
+    private fun isTransient(message: String?): Boolean {
+        val text = message.orEmpty()
+        return text.contains("пустой ответ") ||
+            text.contains("Не дождалась ответа") ||
+            text.contains("Нет связи") ||
+            text.contains("ответил ошибкой") ||
+            text.contains("Слишком много запросов")
     }
 
     private suspend fun execute(action: Action, packageName: String): String = when (action.action) {
@@ -324,6 +368,9 @@ class RoseAgent(
     private companion object {
         const val DANGER_PREFIX = "СТОП: "
         const val MAX_ABSOLUTE_STEPS = 200
+
+        /** Сколько раз пробуем один шаг, прежде чем честно сдаться. */
+        const val MAX_ATTEMPTS = 3
 
         val PROMPT = """
             Ты Rose, исполнитель действий на Android-телефоне. У тебя есть служба

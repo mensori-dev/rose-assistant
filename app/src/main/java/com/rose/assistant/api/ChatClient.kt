@@ -1,6 +1,8 @@
 package com.rose.assistant.api
 
+import com.rose.assistant.CrashLog
 import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.data.modelOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -9,6 +11,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 data class ChatMessage(
     val role: String,
@@ -45,6 +48,21 @@ class ChatClient {
             }
             val endpoint = if (rawUrl.endsWith("/chat/completions")) rawUrl else "$rawUrl/chat/completions"
 
+            // Один и тот же срез истории: и для проверки картинок, и для запроса.
+            val recent = history.takeLast(24)
+            val images = recent.count { it.imageBase64 != null }
+            if (images > 0) {
+                // Модель без зрения не должна даже ходить в сеть: сразу говорим правду.
+                if (modelOption(settings.model)?.blind == true) {
+                    throw ChatException(blindMessage(settings.model))
+                }
+                // Диагностика: по логу видно, какая модель получила фото.
+                CrashLog.write(
+                    "vision",
+                    "фото $images шт → ${settings.model} @ ${hostOf(endpoint)}",
+                )
+            }
+
             val body = JSONObject().apply {
                 put("model", settings.model)
                 put("temperature", 0.8)
@@ -67,7 +85,7 @@ class ChatClient {
                             }
                         }
                         put(JSONObject().put("role", "system").put("content", systemText))
-                        history.takeLast(24).forEach { message ->
+                        recent.forEach { message ->
                             val image = message.imageBase64
                             val content = if (image != null) {
                                 JSONArray().apply {
@@ -125,12 +143,9 @@ class ChatClient {
 
                 if (code !in 200..299) {
                     val snippet = text.take(300).ifBlank { "пустой ответ" }
-                    val lower = text.lowercase()
                     throw ChatException(
                         when {
-                            lower.contains("does not support image") ||
-                                (lower.contains("image") && lower.contains("support")) ->
-                                "Эта модель не видит картинки. Выбери в настройках модель с пометкой «видит фото»."
+                            isImageRejection(text) -> blindMessage(settings.model)
 
                             code == 401 || code == 403 ->
                                 "Ключ не подошёл ($code). Проверь его в настройках."
@@ -149,18 +164,44 @@ class ChatClient {
                     )
                 }
 
-                try {
-                    val choices = JSONObject(text).getJSONArray("choices")
-                    if (choices.length() == 0) throw ChatException("Модель вернула пустой ответ.")
-                    val reply = choices.getJSONObject(0)
+                val root = try {
+                    JSONObject(text)
+                } catch (e: JSONException) {
+                    // Прокси бывает отвечает 200 и кладёт ошибку простым текстом,
+                    // например "ERROR: Cannot read image". Раньше это уезжало
+                    // в Piper и Rose читала английскую ошибку вслух.
+                    if (images > 0 && isImageRejection(text)) {
+                        throw ChatException(blindMessage(settings.model))
+                    }
+                    throw ChatException("Сервер вернул ответ, который я не смогла разобрать.")
+                }
+                root.optJSONObject("error")?.let { error ->
+                    val message = error.optString("message").ifBlank { text.take(300) }
+                    throw ChatException(
+                        if (isImageRejection(message)) {
+                            blindMessage(settings.model)
+                        } else {
+                            "Сервер вернул ошибку: ${message.take(200)}"
+                        },
+                    )
+                }
+                val reply = try {
+                    val choices = root.getJSONArray("choices")
+                    if (choices.length() == 0) throw ChatException(emptyReply(settings.model))
+                    choices.getJSONObject(0)
                         .getJSONObject("message")
                         .optString("content")
                         .trim()
-                    if (reply.isBlank()) throw ChatException("Модель вернула пустой ответ.")
-                    reply
+                } catch (e: ChatException) {
+                    throw e
                 } catch (e: JSONException) {
                     throw ChatException("Сервер вернул ответ, который я не смогла разобрать.")
                 }
+                if (reply.isBlank()) throw ChatException(emptyReply(settings.model))
+                if (images > 0 && isImageRejection(reply)) {
+                    throw ChatException(blindMessage(settings.model))
+                }
+                reply
             } catch (e: ChatException) {
                 throw e
             } catch (e: java.net.SocketTimeoutException) {
@@ -173,4 +214,34 @@ class ChatClient {
                 connection.disconnect()
             }
         }
+
+    /** Хост без схемы: в логе достаточно «opencode.ai», без лишнего шума. */
+    private fun hostOf(endpoint: String): String =
+        runCatching { URL(endpoint).host }.getOrNull().orEmpty()
+
+    /** Прокси сообщает «картинку не читаю» по-разному: ловим все знакомые фразы. */
+    private fun isImageRejection(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        return IMAGE_REJECTIONS.any { lower.contains(it) }
+    }
+
+    private fun blindMessage(model: String): String =
+        "Модель $model не видит картинки. Выбери в настройках основную модель с пометкой " +
+            "«видит фото» или отдельную модель для зрения."
+
+    private fun emptyReply(model: String): String =
+        "Модель $model вернула пустой ответ."
+
+    private companion object {
+        val IMAGE_REJECTIONS = listOf(
+            "cannot read image",
+            "can not read image",
+            "can't read image",
+            "unable to read image",
+            "does not support image",
+            "doesn't support image",
+            "image input is not supported",
+            "unsupported image",
+        )
+    }
 }
