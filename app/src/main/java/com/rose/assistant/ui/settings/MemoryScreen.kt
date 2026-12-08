@@ -1,0 +1,89 @@
+package com.rose.assistant.ui.settings
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.rose.assistant.RoseViewModel
+
+@Composable
+fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
+    var memoryDraft by remember { mutableStateOf("") }
+
+    SectionScaffold(title = "Память", onBack = onBack) {
+        SectionTitle("Память")
+
+        Text(
+            text = "Факты, которые Rose помнит между сессиями. Она подмешивает их " +
+                "в ответы, но не пересказывает без вопроса.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+        )
+        val facts = remember(vm.memoryRevision) { vm.memoryFacts() }
+        facts.forEach { fact ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = fact,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                )
+                TextButton(onClick = { vm.removeMemoryFact(fact) }) { Text("×") }
+            }
+        }
+        if (facts.isEmpty()) {
+            Text(
+                text = "Пока пусто. Скажи «запомни: …» или добавь ниже.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = memoryDraft,
+                onValueChange = { memoryDraft = it },
+                label = { Text("Новый факт") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    if (memoryDraft.isNotBlank()) {
+                        vm.addMemoryFact(memoryDraft)
+                        memoryDraft = ""
+                    }
+                },
+            ) {
+                Text("Запомнить")
+            }
+        }
+        if (facts.isNotEmpty()) {
+            TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
+        }
+
+        Spacer(Modifier.height(32.dp))
+    }
+}

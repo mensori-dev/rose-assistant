@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,9 +57,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.UiMessage
+import com.rose.assistant.data.modelOption
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
@@ -114,8 +112,8 @@ fun MainScreen(
     onSendDraft: () -> Unit,
     onAttachImage: (Uri) -> Unit,
     onClearImage: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenWork: () -> Unit,
+    model: String,
+    onOpenModel: () -> Unit,
     onDismissBanner: () -> Unit,
     onPermissionDenied: () -> Unit,
 ) {
@@ -168,8 +166,8 @@ fun MainScreen(
             Header(
                 status = status,
                 level = level,
-                onOpenWork = onOpenWork,
-                onOpenSettings = onOpenSettings,
+                model = model,
+                onOpenModel = onOpenModel,
             )
 
             if (banner != null) {
@@ -184,13 +182,37 @@ fun MainScreen(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "Напиши текстом или скажи голосом.\nЯ отвечу и озвучу.",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        lineHeight = 22.sp,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RoseBloom(
+                            status = status,
+                            level = level,
+                            modifier = Modifier.size(120.dp),
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            text = "Я Rose.",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.95f),
+                            textAlign = TextAlign.Center,
+                            letterSpacing = 1.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Спроси что угодно: подскажу, сделаю на телефоне, " +
+                                "проверю обход.",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "скажи или напиши",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            letterSpacing = 1.5.sp,
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
@@ -243,8 +265,8 @@ fun MainScreen(
 private fun Header(
     status: RoseStatus,
     level: Float,
-    onOpenWork: () -> Unit,
-    onOpenSettings: () -> Unit,
+    model: String,
+    onOpenModel: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -294,24 +316,24 @@ private fun Header(
                     LevelBars(level)
                 }
             }
+            val option = modelOption(model)
+            Text(
+                text = buildString {
+                    append(model.ifBlank { "модель не выбрана" })
+                    if (option?.vision == true) append(" · видит фото")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenModel)
+                    .padding(top = 2.dp, end = 6.dp, bottom = 2.dp),
+            )
         }
 
         Spacer(Modifier.weight(1f))
 
-        IconButton(onClick = onOpenWork) {
-            Icon(
-                imageVector = Icons.Filled.Work,
-                contentDescription = "Работа",
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = "Настройки",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
@@ -332,7 +354,6 @@ private fun Composer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(bottom = 10.dp),
     ) {
         if (pendingImage != null) {

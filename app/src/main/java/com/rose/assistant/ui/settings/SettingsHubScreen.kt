@@ -1,0 +1,267 @@
+package com.rose.assistant.ui.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.theme.RoseBackgroundBrush
+import com.rose.assistant.ui.theme.RoseBlood
+import com.rose.assistant.ui.theme.RoseBloodDeep
+
+enum class SettingsSection {
+    HUB,
+    BRAIN,
+    VOICE,
+    CHARACTER,
+    WAKE,
+    LIVE,
+    MEMORY,
+    REMINDERS,
+    SCENARIOS,
+    EYES,
+    ISLAND,
+    CODE,
+    TROUBLE,
+}
+
+/** Хаб настроек: раздел открывается отдельным экраном, назад ведёт в хаб. */
+@Composable
+fun SettingsHubScreen(
+    vm: RoseViewModel,
+    onBack: () -> Unit,
+    initialSection: SettingsSection = SettingsSection.HUB,
+) {
+    var section by remember { mutableStateOf(initialSection) }
+
+    BackHandler(enabled = section != SettingsSection.HUB) {
+        section = SettingsSection.HUB
+    }
+
+    AnimatedContent(
+        targetState = section,
+        transitionSpec = {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(140, easing = FastOutSlowInEasing))
+        },
+        label = "settingsSection",
+        modifier = Modifier.fillMaxSize(),
+    ) { current ->
+        val toHub = { section = SettingsSection.HUB }
+        when (current) {
+            SettingsSection.HUB -> HubBody(
+                onBack = onBack,
+                onOpen = { section = it },
+            )
+            SettingsSection.BRAIN -> BrainScreen(vm, onBack = toHub)
+            SettingsSection.VOICE -> VoiceScreen(vm, onBack = toHub)
+            SettingsSection.CHARACTER -> CharacterScreen(vm, onBack = toHub)
+            SettingsSection.WAKE -> WakeScreen(vm, onBack = toHub)
+            SettingsSection.LIVE -> LiveModeScreen(vm, onBack = toHub)
+            SettingsSection.MEMORY -> MemoryScreen(vm, onBack = toHub)
+            SettingsSection.REMINDERS -> RemindersScreen(vm, onBack = toHub)
+            SettingsSection.SCENARIOS -> ScenariosScreen(vm, onBack = toHub)
+            SettingsSection.EYES -> EyesScreen(vm, onBack = toHub)
+            SettingsSection.ISLAND -> IslandScreen(vm, onBack = toHub)
+            SettingsSection.CODE -> CodeScreen(vm, onBack = toHub)
+            SettingsSection.TROUBLE -> TroubleScreen(vm, onBack = toHub)
+        }
+    }
+}
+
+private data class HubEntry(
+    val title: String,
+    val caption: String,
+    val icon: ImageVector,
+    val section: SettingsSection,
+)
+
+private val HUB_ENTRIES = listOf(
+    HubEntry("Мозги", "модель и API", Icons.Filled.Psychology, SettingsSection.BRAIN),
+    HubEntry("Голос", "Supertonic, Ирина, системный", Icons.Filled.RecordVoiceOver, SettingsSection.VOICE),
+    HubEntry("Характер", "кто такая Rose", Icons.Filled.Favorite, SettingsSection.CHARACTER),
+    HubEntry("Слово «Роуз»", "зов с любого экрана", Icons.Filled.GraphicEq, SettingsSection.WAKE),
+    HubEntry("Живой режим", "комментарии шагов", Icons.Filled.Bolt, SettingsSection.LIVE),
+    HubEntry("Память", "факты между сессиями", Icons.Filled.Memory, SettingsSection.MEMORY),
+    HubEntry("Напоминания", "будильники и таймеры", Icons.Filled.Notifications, SettingsSection.REMINDERS),
+    HubEntry("Сценарии", "деловой обход", Icons.Filled.Autorenew, SettingsSection.SCENARIOS),
+    HubEntry("Экран и руки", "доступность", Icons.Filled.Visibility, SettingsSection.EYES),
+    HubEntry("Островок и аватар", "маскот поверх приложений", Icons.Filled.Wallpaper, SettingsSection.ISLAND),
+    HubEntry("Код на телефоне", "GitHub и APK", Icons.Filled.Code, SettingsSection.CODE),
+    HubEntry("Если сломалось", "отправить лог", Icons.Filled.BugReport, SettingsSection.TROUBLE),
+)
+
+@Composable
+private fun HubBody(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RoseBackgroundBrush),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Назад",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "Настройки",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    letterSpacing = 2.sp,
+                )
+            }
+
+            Text(
+                text = "Всё, из чего собрана Rose: мозги, голос, характер и руки.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 16.dp, top = 2.dp, bottom = 18.dp),
+            )
+
+            HUB_ENTRIES.forEachIndexed { index, entry ->
+                HubCard(
+                    title = entry.title,
+                    caption = entry.caption,
+                    icon = entry.icon,
+                    onClick = { onOpen(entry.section) },
+                )
+                if (index != HUB_ENTRIES.lastIndex) Spacer(Modifier.height(12.dp))
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun HubCard(
+    title: String,
+    caption: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                RoseBlood.copy(alpha = 0.20f),
+                                RoseBloodDeep.copy(alpha = 0.10f),
+                            ),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = RoseBlood,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            )
+        }
+    }
+}
