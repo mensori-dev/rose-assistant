@@ -10,6 +10,9 @@ data class ChatRow(
     val text: String,
     val createdAt: Long,
     val image: String? = null,
+    /** "report" рисуется карточкой обхода, остальное обычный пузырь. */
+    val kind: String? = null,
+    val payload: String? = null,
 )
 
 /**
@@ -33,6 +36,8 @@ class ChatRepository(context: Context) {
                     text = cursor.getString(cursor.getColumnIndexOrThrow("text")),
                     createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at")),
                     image = cursor.getString(cursor.getColumnIndex("image")),
+                    kind = cursor.getString(cursor.getColumnIndex("kind")),
+                    payload = cursor.getString(cursor.getColumnIndex("payload")),
                 )
             }
             result.reverse()
@@ -40,15 +45,31 @@ class ChatRepository(context: Context) {
         }
     }
 
-    fun insert(fromUser: Boolean, text: String, image: String? = null): ChatRow {
+    fun insert(
+        fromUser: Boolean,
+        text: String,
+        image: String? = null,
+        kind: String? = null,
+        payload: String? = null,
+    ): ChatRow {
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
             put("from_user", if (fromUser) 1 else 0)
             put("text", text)
             put("image", image)
+            put("kind", kind)
+            put("payload", payload)
             put("created_at", now)
         }
         val id = db.writableDatabase.insert("chat_messages", null, values)
-        return ChatRow(id = id, fromUser = fromUser, text = text, createdAt = now, image = image)
+        return ChatRow(
+            id = id,
+            fromUser = fromUser,
+            text = text,
+            createdAt = now,
+            image = image,
+            kind = kind,
+            payload = payload,
+        )
     }
 }

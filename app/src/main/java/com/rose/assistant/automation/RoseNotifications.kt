@@ -1,5 +1,6 @@
 package com.rose.assistant.automation
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -13,10 +14,12 @@ import com.rose.assistant.R
 object RoseNotifications {
 
     const val CHANNEL_AUTO = "rose_auto"
+    const val CHANNEL_WATCH = "rose_watch"
     const val ID_BATCH_READY = 41
     const val ID_BATCH_PROGRESS = 40
     const val ID_BATCH_EMPTY = 42
     const val ID_BATCH_FAILED = 43
+    const val ID_WATCH = 44
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -56,5 +59,62 @@ object RoseNotifications {
     fun post(context: Context, id: Int, title: String, text: String) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         NotificationManagerCompat.from(context).notify(id, builder(context, title, text).build())
+    }
+
+    /** Тихий обход: без звука, одно обновляемое уведомление вместо стопки. */
+    fun postWatch(context: Context, title: String, text: String) {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        ensureWatchChannel(context)
+        val notification = watchBuilder(context, title, text)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(ID_WATCH, notification)
+    }
+
+    /** Прогресс обхода: тихий ongoing, потом его заменяет отчёт. */
+    fun watchProgress(context: Context, title: String, text: String): Notification {
+        ensureWatchChannel(context)
+        return watchBuilder(context, title, text)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun watchBuilder(
+        context: Context,
+        title: String,
+        text: String,
+    ): NotificationCompat.Builder {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            ID_WATCH,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_WATCH)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setOnlyAlertOnce(true)
+    }
+
+    fun ensureWatchChannel(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_WATCH) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_WATCH,
+                    "Обход сообщений",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Тихие отчёты о том, кто написал"
+                    setShowBadge(false)
+                },
+            )
+        }
     }
 }

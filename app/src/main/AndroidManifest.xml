@@ -65,6 +65,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".automation.ScenarioService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".wake.WakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
@@ -93,6 +98,10 @@
 
         <receiver
             android:name=".automation.BatchAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".automation.ScenarioAlarmReceiver"
             android:exported="false" />
 
         <provider

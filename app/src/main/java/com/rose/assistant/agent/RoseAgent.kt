@@ -261,13 +261,25 @@ class RoseAgent(
             }
         }
 
+        "url" -> {
+            val url = action.text.ifBlank { action.app }.trim()
+            when {
+                url.isBlank() -> "Не указан адрес."
+                !url.startsWith("http://") && !url.startsWith("https://") ->
+                    "Не открываю «$url»: нужен адрес http или https."
+
+                RoseEyes.openUrl(context, url) -> "Открыла $url."
+                else -> "Не смогла открыть $url."
+            }
+        }
+
         "wait" -> {
             delay(1600)
             "Подождала."
         }
 
         else -> "Неизвестное действие «${action.action}». Доступны: tap, type, scroll, " +
-            "back, open, wait, done, ask."
+            "back, open, url, wait, done, ask."
     }
 
     private fun parse(raw: String): Action? {
@@ -304,6 +316,7 @@ class RoseAgent(
         "scroll" -> "Листаю…"
         "back" -> "Назад…"
         "open" -> "Открываю ${action.text.ifBlank { action.app }}…"
+        "url" -> "Открываю сайт…"
         "wait" -> "Жду…"
         else -> "Делаю ${action.action}…"
     }
@@ -324,6 +337,7 @@ class RoseAgent(
             {"action":"scroll","direction":"down","count":1} — листнуть
             {"action":"back"} — вернуться назад
             {"action":"open","app":"название приложения"} — открыть приложение
+            {"action":"url","text":"https://kwork.ru/messages"} — открыть сайт в браузере
             {"action":"wait"} — подождать загрузки
             {"action":"done","answer":"что сделано"} — задача выполнена
             {"action":"ask","question":"что уточнить"} — без человека не справиться

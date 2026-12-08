@@ -72,6 +72,7 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED,
             -> {
                 BatchScheduler.ensureScheduled(context)
+                ScenarioScheduler.ensureScheduled(context)
                 WakeWordService.startIfEnabled(context)
                 IslandService.startIfEnabled(context)
             }

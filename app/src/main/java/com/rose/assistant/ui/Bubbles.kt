@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,12 +36,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rose.assistant.UiMessage
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
+    if (!message.fromUser && message.kind == "report") {
+        ReportBubble(message, modifier)
+        return
+    }
     val fromUser = message.fromUser
     val shape = RoundedCornerShape(
         topStart = 22.dp,
@@ -158,4 +168,171 @@ fun TypingBubble(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+private data class ReportLine(val who: String, val app: String, val text: String)
+
+private data class ReportView(
+    val time: String,
+    val events: List<ReportLine>,
+    val waiting: List<String>,
+    val silent: List<String>,
+    val deep: String?,
+)
+
+private fun parseReport(message: UiMessage): ReportView {
+    val payload = runCatching { JSONObject(message.payload.orEmpty()) }.getOrNull()
+    val until = payload?.optLong("until", 0L) ?: 0L
+    val time = if (until > 0) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(until))
+    } else {
+        ""
+    }
+    val events = ArrayList<ReportLine>()
+    payload?.optJSONArray("events")?.let { array ->
+        for (i in 0 until array.length()) {
+            val json = array.optJSONObject(i) ?: continue
+            events += ReportLine(
+                who = json.optString("who").ifBlank { "Без имени" },
+                app = json.optString("app"),
+                text = json.optString("text"),
+            )
+        }
+    }
+    fun names(key: String): List<String> {
+        val array = payload?.optJSONArray(key) ?: return emptyList()
+        val result = ArrayList<String>()
+        for (i in 0 until array.length()) {
+            array.optString(i).takeIf { it.isNotBlank() }?.let { result += it }
+        }
+        return result
+    }
+    return ReportView(
+        time = time,
+        events = events,
+        waiting = names("waiting"),
+        silent = names("silent"),
+        deep = payload?.optString("deep")?.takeIf { it.isNotBlank() && it != "null" },
+    )
+}
+
+/** Карточка обхода: кто писал, кто ждёт ответа, кто молчит. */
+@Composable
+private fun ReportBubble(message: UiMessage, modifier: Modifier = Modifier) {
+    val report = remember(message.id) { parseReport(message) }
+    val shape = RoundedCornerShape(
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomEnd = 22.dp,
+        bottomStart = 8.dp,
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 340.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), shape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "ОБХОД",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RoseBlood,
+                    letterSpacing = 2.sp,
+                )
+                if (report.time.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = report.time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (report.events.isNotEmpty()) {
+                Text(
+                    text = "Писали",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                report.events.take(4).forEach { event ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "${event.who} · ${event.app}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "«${shorten(event.text, 70)}»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (report.events.size > 4) {
+                    Text(
+                        text = "и ещё ${report.events.size - 4}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    text = "Новых сообщений не было",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (report.waiting.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Ждут ответа · ${report.waiting.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = report.waiting.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (report.silent.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Молчат · ${report.silent.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = report.silent.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            report.deep?.let { deep ->
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Экран: ${shorten(deep, 180)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "по уведомлениям и базе лидов",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            )
+        }
+    }
+}
+
+private fun shorten(text: String, limit: Int): String {
+    val clean = text.replace(Regex("\\s+"), " ").trim()
+    return if (clean.length <= limit) clean else clean.take(limit - 1) + "…"
 }

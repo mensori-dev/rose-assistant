@@ -44,10 +44,22 @@ data class RoseSettings(
     val githubToken: String = "",
     val githubRepo: String = "mensori-dev/rose-assistant",
     val githubBranch: String = "main",
+    /** Пакеты, чьи уведомления читает тихий обход (через запятую). */
+    val monitorPackages: String = DEFAULT_MONITOR_PACKAGES,
 ) {
     val isConfigured: Boolean
         get() = apiUrl.isNotBlank() && model.isNotBlank()
+
+    fun monitoredPackages(): Set<String> =
+        monitorPackages.split(',', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
 }
+
+const val DEFAULT_MONITOR_PACKAGES =
+    "com.whatsapp,com.whatsapp.w4b,com.vkontakte.android,com.vk.im," +
+        "com.vk.android.messages,org.telegram.messenger"
 
 const val VOICE_SYSTEM = "system"
 const val VOICE_PIPER = "piper"
@@ -138,6 +150,8 @@ class SettingsStore(context: Context) {
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
                 ?: "mensori-dev/rose-assistant",
             githubBranch = prefs.getString(KEY_GH_BRANCH, "main") ?: "main",
+            monitorPackages = prefs.getString(KEY_MONITOR_PACKAGES, DEFAULT_MONITOR_PACKAGES)
+                ?: DEFAULT_MONITOR_PACKAGES,
         )
     }
 
@@ -216,6 +230,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_GH_TOKEN, settings.githubToken)
             .putString(KEY_GH_REPO, settings.githubRepo)
             .putString(KEY_GH_BRANCH, settings.githubBranch)
+            .putString(KEY_MONITOR_PACKAGES, settings.monitorPackages)
             .apply()
     }
 
@@ -251,6 +266,7 @@ class SettingsStore(context: Context) {
         const val KEY_GH_REPO = "github_repo"
         const val KEY_GH_BRANCH = "github_branch"
         const val KEY_APP_ALIASES = "app_aliases"
+        const val KEY_MONITOR_PACKAGES = "monitor_packages"
         const val LEGACY_VOICE_MMS = "mms"
     }
 }

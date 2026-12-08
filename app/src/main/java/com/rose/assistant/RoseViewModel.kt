@@ -24,6 +24,10 @@ import com.rose.assistant.automation.DangerousActions
 import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.RoseApp
 import com.rose.assistant.automation.RoseEyes
+import com.rose.assistant.automation.Scenario
+import com.rose.assistant.automation.ScenarioScheduler
+import com.rose.assistant.automation.ScenarioStore
+import com.rose.assistant.automation.ScenarioRunner
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
@@ -66,6 +70,9 @@ data class UiMessage(
     val text: String,
     /** Абсолютный путь к фото в ленте, если оно есть. */
     val image: String? = null,
+    /** "report" рисуется карточкой обхода. */
+    val kind: String? = null,
+    val payload: String? = null,
 )
 
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
@@ -83,6 +90,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Растёт при изменении памяти, чтобы настройки перерисовались. */
     var memoryRevision by mutableStateOf(0)
+        private set
+
+    /** Растёт при правках сценариев, чтобы раздел настроек перерисовался. */
+    var scenarioRevision by mutableStateOf(0)
         private set
 
     var status by mutableStateOf(RoseStatus.IDLE)
@@ -243,7 +254,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     if (digestText != null) chat.load() else existing
                 }
             }
-            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text, imagePath(it.image)) }
+            messages = loaded.map {
+                UiMessage(it.id, it.fromUser, it.text, imagePath(it.image), it.kind, it.payload)
+            }
             val digest = digestText
             if (digest != null && settings.readDigest) {
                 speak(digest)
@@ -255,7 +268,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun reloadChat() {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { chat.load() }
-            messages = loaded.map { UiMessage(it.id, it.fromUser, it.text, imagePath(it.image)) }
+            messages = loaded.map {
+                UiMessage(it.id, it.fromUser, it.text, imagePath(it.image), it.kind, it.payload)
+            }
         }
     }
 
@@ -458,6 +473,60 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun clearMemory() {
         memory.clear()
         memoryRevision++
+    }
+
+    // ---------- Сценарии и тихий обход ----------
+
+    fun scenarios(): List<Scenario> =
+        runCatching { ScenarioStore(getApplication()).all() }.getOrDefault(emptyList())
+
+    /** Перечитать сценарии: после фонового прогона экран настроек обновляется. */
+    fun refreshScenarios() {
+        scenarioRevision++
+    }
+
+    fun setScenarioEnabled(id: Long, enabled: Boolean) {
+        val store = ScenarioStore(getApplication())
+        store.setEnabled(id, enabled)
+        val scenario = store.byId(id)
+        if (scenario != null) {
+            if (enabled) {
+                ScenarioScheduler.schedule(getApplication(), scenario, store)
+            } else {
+                ScenarioScheduler.cancel(getApplication(), id)
+            }
+        }
+        scenarioRevision++
+    }
+
+    fun setScenarioSchedule(id: Long, intervalMinutes: Int, windowStart: Int, windowEnd: Int) {
+        val store = ScenarioStore(getApplication())
+        store.setSchedule(id, intervalMinutes, windowStart, windowEnd)
+        store.byId(id)?.let { ScenarioScheduler.schedule(getApplication(), it, store) }
+        scenarioRevision++
+    }
+
+    fun setScenarioDeepPass(id: Long, enabled: Boolean) {
+        val store = ScenarioStore(getApplication())
+        store.setDeepPass(id, enabled)
+        store.byId(id)?.let { ScenarioScheduler.schedule(getApplication(), it, store) }
+        scenarioRevision++
+    }
+
+    /** Кнопка «Запустить сейчас» в настройках. */
+    fun runScenarioNow(id: Long) {
+        val store = ScenarioStore(getApplication())
+        val scenario = store.byId(id) ?: return
+        runWatchNow("чек", scenario, store)
+    }
+
+    fun monitoredPackages(): Set<String> = settings.monitoredPackages()
+
+    fun setMonitorPackages(packages: Set<String>) {
+        val raw = packages.map { it.trim() }.filter { it.isNotBlank() }
+            .sorted()
+            .joinToString(",")
+        updateSettings { it.copy(monitorPackages = raw) }
     }
 
     /** Островок с лицом: включение сразу поднимает или гасит службу. */
@@ -775,6 +844,105 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 return true
             }
+        }
+
+        // ---------- Обход сообщений и расписание ----------
+        val scenarioStore = ScenarioStore(getApplication())
+        val business = runCatching { scenarioStore.ensureSeeded() }.getOrNull()
+
+        parseWatchSchedule(body)?.let { schedule ->
+            if (business == null) {
+                answer("Не смогла завести сценарий обхода.")
+            } else {
+                val start = schedule.start ?: business.windowStart
+                val end = schedule.end ?: business.windowEnd
+                scenarioStore.setSchedule(business.id, schedule.interval, start, end)
+                scenarioStore.setEnabled(business.id, true)
+                scenarioStore.byId(business.id)?.let {
+                    ScenarioScheduler.schedule(getApplication(), it, scenarioStore)
+                }
+                scenarioRevision++
+                val where = if (end <= start) {
+                    "круглосуточно"
+                } else {
+                    "с ${Scenario.formatMinutes(start)} до ${Scenario.formatMinutes(end)}"
+                }
+                answer(
+                    "Поняла: обход каждые ${Scenario.intervalText(schedule.interval)}, $where.",
+                )
+            }
+            return true
+        }
+
+        if (isWatchNowCommand(body)) {
+            if (business == null) {
+                answer("Не смогла завести сценарий обхода.")
+            } else {
+                runWatchNow(raw, business, scenarioStore)
+            }
+            return true
+        }
+
+        if (body.contains("выключи обход") || body.contains("отключи обход") ||
+            body.contains("останови обход")
+        ) {
+            if (business == null) {
+                answer("Обхода пока нет.")
+            } else {
+                scenarioStore.setEnabled(business.id, false)
+                ScenarioScheduler.cancel(getApplication(), business.id)
+                scenarioRevision++
+                answer("Обход выключила. Скажи «включи обход», когда снова надо.")
+            }
+            return true
+        }
+
+        if (body.contains("включи обход") || body.contains("включи проверку сообщений")) {
+            if (business == null) {
+                answer("Не смогла завести сценарий обхода.")
+            } else {
+                scenarioStore.setEnabled(business.id, true)
+                scenarioStore.byId(business.id)?.let {
+                    ScenarioScheduler.schedule(getApplication(), it, scenarioStore)
+                }
+                scenarioRevision++
+                answer(
+                    "Обход включён, каждые ${business.intervalLabel()}, ${business.windowLabel()}.",
+                )
+            }
+            return true
+        }
+
+        if (body.contains("полный обход") || body.contains("полный проход")) {
+            if (business == null) {
+                answer("Не смогла завести сценарий обхода.")
+            } else {
+                val enable = !body.contains("выключи") && !body.contains("отключи")
+                scenarioStore.setDeepPass(business.id, enable)
+                if (business.enabled) {
+                    scenarioStore.byId(business.id)?.let {
+                        ScenarioScheduler.schedule(getApplication(), it, scenarioStore)
+                    }
+                }
+                scenarioRevision++
+                answer(
+                    if (enable) {
+                        "Полный проход включён. Он идёт только когда телефон разблокирован " +
+                            "и тратит лимит."
+                    } else {
+                        "Полный проход выключен. Обход смотрит только уведомления."
+                    },
+                )
+            }
+            return true
+        }
+
+        if (body.contains("кто молчит") || body.contains("кто ответил") ||
+            body.contains("что по обходу") || body.contains("статус обхода") ||
+            body.contains("покажи обход")
+        ) {
+            replyAction(raw) { watchStatusText(business) }
+            return true
         }
 
         val openRequest = parseOpenRequest(body)
@@ -1163,8 +1331,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun capabilitiesAnswer(): String =
         "Умею открывать любое приложение на телефоне, читать экран, нажимать по тексту, " +
             "печатать, листать, отправлять с подтверждением, смотреть уведомления и делать " +
-            "снимок экрана. Ещё собираю партии и лиды и правлю код в GitHub. Скажи задачу, " +
-            "например: «открой тикток и пролистай 10»."
+            "снимок экрана. Ещё собираю партии и лиды, правлю код в GitHub и прогоняю обход " +
+            "сообщений по расписанию: скажи «проверяй каждые 30 минут с 9 до 22», а «чек» " +
+            "запустит его сразу."
 
     private fun stripMarkdown(text: String): String {
         var clean = text
@@ -1305,6 +1474,154 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return read ?: "Готово."
+    }
+
+    // ---------- Обход: команды и отчёты ----------
+
+    private data class WatchSchedule(
+        val interval: Int,
+        val start: Int?,
+        val end: Int?,
+    )
+
+    /** «Проверяй каждые 30 минут с 9 до 22» и «каждые 2 часа круглосуточно». */
+    private fun parseWatchSchedule(body: String): WatchSchedule? {
+        val text = body.replace('ё', 'е')
+        val interval = when {
+            Regex("кажд(ые|ый)\\s+полчаса").containsMatchIn(text) -> 30
+
+            else -> {
+                val minutes = Regex("кажд(ые|ую|ый)\\s+(\\d+)\\s*мин").find(text)
+                val hours = Regex("кажд(ые|ый)\\s+(\\d+)\\s*час").find(text)
+                val hourWord = Regex("кажд(ый|ые)\\s+час\\b").containsMatchIn(text)
+                when {
+                    minutes != null -> minutes.groupValues[2].toIntOrNull()
+                    hours != null -> hours.groupValues[2].toIntOrNull()?.times(60)
+                    hourWord -> 60
+                    else -> null
+                }
+            }
+        } ?: return null
+
+        val window = Regex(
+            "с\\s*(\\d{1,2})(?:[:.](\\d{2}))?\\s*до\\s*(\\d{1,2})(?:[:.](\\d{2}))?",
+        ).find(text)
+        val allDay = text.contains("круглосуточно")
+        val start = when {
+            allDay -> 0
+            window != null -> {
+                val h = window.groupValues[1].toIntOrNull() ?: return null
+                val m = window.groupValues[2].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+                if (h !in 0..24 || m !in 0..59) return null
+                h * 60 + m
+            }
+
+            else -> null
+        }
+        val end = when {
+            allDay -> 24 * 60
+            window != null -> {
+                val h = window.groupValues[3].toIntOrNull() ?: return null
+                val m = window.groupValues[4].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+                if (h !in 0..24 || m !in 0..59) return null
+                h * 60 + m
+            }
+
+            else -> null
+        }
+        return WatchSchedule(interval.coerceIn(5, 24 * 60), start, end)
+    }
+
+    private fun isWatchNowCommand(body: String): Boolean {
+        if (body == "чек" || body == "обход") return true
+        if (body.startsWith("запусти обход") || body.startsWith("сделай обход")) return true
+        if (body == "проверь сообщения" || body == "проверь уведомления") return true
+        if (body.contains("проверь деловые")) return true
+        return false
+    }
+
+    /** Ручной «чек»: карточка отчёта в ленте, как у планового обхода. */
+    private fun runWatchNow(raw: String, scenario: Scenario, store: ScenarioStore) {
+        eyesJob?.cancel()
+        eyesJob = viewModelScope.launch {
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            status = RoseStatus.THINKING
+            val report = runCatching {
+                withContext(Dispatchers.IO) {
+                    ScenarioRunner(getApplication()).buildReport(scenario)
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                null
+            }
+            if (report == null) {
+                val row = withContext(Dispatchers.IO) {
+                    chat.insert(fromUser = false, text = "Не смогла собрать обход. Попробуй ещё раз.")
+                }
+                appendMessage(row)
+                status = RoseStatus.IDLE
+                return@launch
+            }
+            val roseRow = withContext(Dispatchers.IO) {
+                chat.insert(
+                    fromUser = false,
+                    text = report.text(),
+                    kind = "report",
+                    payload = report.payload(),
+                )
+            }
+            appendMessage(roseRow)
+            store.markRun(scenario.id, report.until, "manual", report.short())
+            scenarioRevision++
+            speak(report.voice())
+        }
+    }
+
+    private suspend fun watchStatusText(scenario: Scenario?): String {
+        if (scenario == null) return "Сценариев пока нет."
+        val report = runCatching {
+            withContext(Dispatchers.IO) {
+                ScenarioRunner(getApplication()).buildReport(scenario)
+            }
+        }.getOrNull()
+        return buildString {
+            append("Обход ")
+            append(if (scenario.enabled) "включён" else "выключен")
+            append(", каждые ")
+            append(scenario.intervalLabel())
+            append(", ")
+            append(scenario.windowLabel())
+            append(".")
+            scenario.nextRunAt?.let {
+                append(" Следующий в ${Scenario.formatTime(it)}.")
+            }
+            scenario.lastRunAt?.let {
+                append(" Прошлый был в ${Scenario.formatTime(it)}.")
+            }
+            if (report != null) {
+                if (report.events.isNotEmpty()) {
+                    append("\nПисали: ")
+                    append(report.events.take(6).joinToString(", ") { it.who })
+                    append(".")
+                } else {
+                    append("\nНовых сообщений с прошлого обхода нет.")
+                }
+                if (report.waiting.isNotEmpty()) {
+                    append("\nЖдут ответа: ")
+                    append(report.waiting.joinToString(", "))
+                    append(".")
+                }
+                if (report.silent.isNotEmpty()) {
+                    append("\nМолчат после нашего сообщения: ")
+                    append(report.silent.joinToString(", "))
+                    append(".")
+                }
+            }
+            if (scenario.deepPass) {
+                append("\nПолный проход по экрану включён.")
+            }
+        }
     }
 
     /** Явные команды для агента: «сделай на телефоне …», «автопилот …». */
@@ -1781,7 +2098,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Добавляет сообщение в ленту без дублей, если его уже подтянул reloadChat. */
     private fun appendMessage(row: ChatRow) {
         messages = messages.filterNot { it.id == row.id } +
-            UiMessage(row.id, row.fromUser, row.text, imagePath(row.image))
+            UiMessage(
+                row.id,
+                row.fromUser,
+                row.text,
+                imagePath(row.image),
+                row.kind,
+                row.payload,
+            )
     }
 
     private fun conversation(): List<ChatMessage> {

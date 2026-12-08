@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 3) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 4) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -14,10 +14,50 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 3) {
                 from_user INTEGER NOT NULL,
                 text TEXT NOT NULL,
                 image TEXT,
+                kind TEXT,
+                payload TEXT,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent(),
         )
+    }
+
+    /** Сценарии и тихий журнал уведомлений: на них держится обход. */
+    private fun createWatchTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS scenarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                type TEXT NOT NULL DEFAULT 'inbox',
+                task TEXT NOT NULL DEFAULT '',
+                steps TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 0,
+                interval_minutes INTEGER NOT NULL DEFAULT 30,
+                window_start INTEGER NOT NULL DEFAULT 540,
+                window_end INTEGER NOT NULL DEFAULT 1320,
+                deep_pass INTEGER NOT NULL DEFAULT 0,
+                last_run_at INTEGER,
+                next_run_at INTEGER,
+                last_status TEXT NOT NULL DEFAULT '',
+                last_result TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS inbox_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package TEXT NOT NULL,
+                app_label TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                text TEXT NOT NULL,
+                posted_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_posted ON inbox_events(posted_at)")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -99,12 +139,35 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 3) {
         )
 
         createChatTable(db)
+        createWatchTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createChatTable(db)
         if (oldVersion == 2) {
-            db.execSQL("ALTER TABLE chat_messages ADD COLUMN image TEXT")
+            addColumnIfMissing(db, "chat_messages", "image", "TEXT")
         }
+        if (oldVersion < 4) {
+            addColumnIfMissing(db, "chat_messages", "image", "TEXT")
+            addColumnIfMissing(db, "chat_messages", "kind", "TEXT")
+            addColumnIfMissing(db, "chat_messages", "payload", "TEXT")
+            createWatchTables(db)
+        }
+    }
+
+    /** ALTER без падения, если колонка уже есть (свежая установка). */
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, type: String) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            var found = false
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIndex >= 0 && cursor.getString(nameIndex) == column) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
     }
 }

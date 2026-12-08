@@ -125,6 +125,15 @@ object RoseEyes {
             start(context, intent)
         }
 
+    /** Открывает адрес в браузере: для сайтов надёжнее, чем набирать URL руками. */
+    suspend fun openUrl(context: Context, url: String): Boolean = withContext(Dispatchers.Main) {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            return@withContext false
+        }
+        start(context, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(clean)))
+    }
+
     private fun launchIntent(context: Context, packageName: String): Intent? =
         runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }.getOrNull()
 

@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.rose.assistant.automation.BatchScheduler
+import com.rose.assistant.automation.ScenarioScheduler
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.IslandService
 import com.rose.assistant.ui.RoseApp
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         BatchScheduler.ensureScheduled(this)
+        ScenarioScheduler.ensureScheduled(this)
         WakeWordService.startIfEnabled(this)
         // После обновления APK слушатель уведомлений иногда не поднимается сам.
         try {

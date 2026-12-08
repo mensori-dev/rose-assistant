@@ -44,11 +44,6 @@ class RoseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val packageName = sbn.packageName ?: return
-        val channel = when (packageName) {
-            "com.whatsapp" -> Channels.WA
-            "com.vk.im", "com.vk.android.messages", "com.vkontakte.android" -> Channels.VK
-            else -> return
-        }
         val notification = sbn.notification ?: return
         if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         // Звонки и пропущенные вызовы это не переписка.
@@ -64,15 +59,45 @@ class RoseNotificationListener : NotificationListenerService() {
         if (title.isBlank() || text.isBlank() || title == text) return
         if (isDuplicate(packageName, title, text)) return
 
-        val replyAction = notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+        // Тихий журнал: его читает обход. Автоответы ниже работают как раньше.
+        val settings = runCatching { SettingsStore(this).load() }.getOrNull()
+        val monitored = settings != null && packageName in settings.monitoredPackages()
+        val channel = when (packageName) {
+            "com.whatsapp" -> Channels.WA
+            "com.vk.im", "com.vk.android.messages", "com.vkontakte.android" -> Channels.VK
+            else -> null
+        }
+        if (!monitored && channel == null) return
+
+        val label = if (monitored) appLabel(packageName) else ""
+        val replyAction = if (channel != null) {
+            notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+        } else {
+            null
+        }
         scope.launch {
-            try {
-                handle(channel, title, text, replyAction)
-            } catch (e: Exception) {
-                noteQuietly("Не смогла обработать сообщение от $title: ${e.message ?: "неизвестная ошибка"}.")
+            if (monitored) {
+                runCatching {
+                    InboxLog(this@RoseNotificationListener).log(packageName, label, title, text)
+                }
+            }
+            if (channel != null) {
+                try {
+                    handle(channel, title, text, replyAction)
+                } catch (e: Exception) {
+                    noteQuietly(
+                        "Не смогла обработать сообщение от $title: " +
+                            "${e.message ?: "неизвестная ошибка"}.",
+                    )
+                }
             }
         }
     }
+
+    private fun appLabel(packageName: String): String = runCatching {
+        val info = packageManager.getApplicationInfo(packageName, 0)
+        packageManager.getApplicationLabel(info).toString()
+    }.getOrDefault(packageName)
 
     private suspend fun handle(
         channel: String,
@@ -316,10 +341,13 @@ class RoseNotificationListener : NotificationListenerService() {
 
         fun active(): List<Active> {
             val service = instance ?: return emptyList()
+            val monitored = runCatching {
+                SettingsStore(service).load().monitoredPackages()
+            }.getOrDefault(emptySet())
             val posted = runCatching { service.activeNotifications }.getOrNull()
                 ?: return emptyList()
             return posted.asSequence()
-                .filter { it.packageName in KNOWN }
+                .filter { it.packageName in KNOWN || it.packageName in monitored }
                 .filter { sbn ->
                     val flags = sbn.notification?.flags ?: 0
                     flags and Notification.FLAG_GROUP_SUMMARY == 0
