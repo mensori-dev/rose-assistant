@@ -130,7 +130,14 @@ class OfflineSpeech(
                 }
                 if (recognizer.isEndpoint(s)) {
                     val finalText = recognizer.getResult(s).text.trim()
-                    if (finalText.isNotEmpty()) main.post { onResult(finalText) }
+                    if (finalText.isNotEmpty()) {
+                        // Без этой строки в логе не понять, промолчал человек
+                        // или распознавание услышало и потеряло фразу.
+                        CrashLog.write("asr", "result ${finalText.length}: ${finalText.take(200)}")
+                        main.post { onResult(finalText) }
+                    } else {
+                        CrashLog.write("asr", "result empty (тишина)")
+                    }
                     break
                 }
             }
@@ -138,7 +145,12 @@ class OfflineSpeech(
             if (stopped) {
                 // Нажал стоп: забираем то, что уже распознано.
                 val finalText = recognizer.getResult(s).text.trim()
-                if (finalText.isNotEmpty()) main.post { onResult(finalText) }
+                if (finalText.isNotEmpty()) {
+                    CrashLog.write("asr", "result ${finalText.length} (стоп): ${finalText.take(200)}")
+                    main.post { onResult(finalText) }
+                } else {
+                    CrashLog.write("asr", "result empty (стоп)")
+                }
             }
         } catch (t: Throwable) {
             CrashLog.write("asr", "loop failed: $t")

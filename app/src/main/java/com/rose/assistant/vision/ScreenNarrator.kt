@@ -6,6 +6,7 @@ import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.data.modelOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +42,12 @@ class ScreenNarrator(
             if (text.isNotBlank()) append("\n\nТекст экрана:\n").append(text)
         }
 
-        val shot = runCatching { RoseEyes.screenshot(context, 720) }.getOrNull()
+        val shot = if (modelOption(model)?.blind == true) {
+            // Слепой модели снимок не поможет: сразу идём по тексту экрана.
+            null
+        } else {
+            runCatching { RoseEyes.screenshot(context, 720) }.getOrNull()
+        }
         val base64 = shot?.let { file ->
             withContext(Dispatchers.IO) {
                 runCatching {

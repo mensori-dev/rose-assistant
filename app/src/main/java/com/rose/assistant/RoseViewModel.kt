@@ -1879,9 +1879,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         val prompt = "Это снимок моего экрана. Коротко по-русски, двумя-тремя фразами: " +
             "что открыто и что важного видно. Только по картинке, ничего не выдумывай."
+        // Отдельная «модель для зрения» важнее основной: раньше снимок уходил
+        // основной модели, даже если для картинок выбрана другая.
+        val visionSettings = settings.copy(
+            model = settings.visionModel.ifBlank { settings.model },
+        )
         return runCatching {
             client.complete(
-                settings = settings,
+                settings = visionSettings,
                 history = listOf(
                     ChatMessage(role = "user", content = prompt, imageBase64 = base64),
                 ),
@@ -1889,7 +1894,16 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             )
         }.getOrElse { error ->
             if (error is CancellationException) throw error
-            "Снимок сделала, но модель не ответила: ${error.message ?: "ошибка"}."
+            // Модель не видит картинки: текст экрана всё равно прочитаем,
+            // это честнее, чем «не получилось».
+            val blind = error.message?.contains("не видит картинки") == true
+            val text = if (blind) runCatching { readScreenAnswer() }.getOrNull() else null
+            if (blind && text != null && text.startsWith("Вижу на экране:")) {
+                "Картинки эта модель не видит, смотрю по тексту экрана:\n" +
+                    text.removePrefix("Вижу на экране:\n")
+            } else {
+                "Снимок сделала, но модель не ответила: ${error.message ?: "ошибка"}."
+            }
         }
     }
 
