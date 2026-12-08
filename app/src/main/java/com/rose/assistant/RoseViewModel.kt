@@ -214,6 +214,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Речь из островка уходит сразу в команду, а не в скрытое поле ввода. */
     @Volatile private var directDictation = false
 
+    /** Нажали «стоп и отправить»: распознанное сразу уйдёт в чат. */
+    @Volatile private var sendAfterStop = false
+
     private fun offline(): OfflineSpeech = offlineEngine ?: OfflineSpeech(
         context = getApplication(),
         onPartial = { partial = it },
@@ -236,12 +239,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             onSendText(clean)
             return
         }
+        if (sendAfterStop) {
+            sendAfterStop = false
+            partial = ""
+            onSendText(clean)
+            return
+        }
         draft = if (draft.isBlank()) clean else draft.trimEnd() + " " + clean
         partial = ""
     }
 
     private fun finishDictation() {
         directDictation = false
+        sendAfterStop = false
         WakeWordService.resumeMic(getApplication())
         partial = ""
         level = 0f
@@ -250,6 +260,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun dictationError(message: String) {
         directDictation = false
+        sendAfterStop = false
         WakeWordService.resumeMic(getApplication())
         banner = message
         partial = ""
@@ -785,6 +796,29 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             RoseStatus.LISTENING -> if (offlineActive) offline().stop() else speech.stop()
             RoseStatus.IDLE -> startListening()
         }
+    }
+
+    /** Стоп на панели слушания: забрать уже сказанное в поле ввода. */
+    fun stopListening() {
+        if (status != RoseStatus.LISTENING) return
+        sendAfterStop = false
+        if (offlineActive) offline().stop() else speech.stop()
+    }
+
+    /** Стрелка отправки во время слушания: договорил и сразу отправил. */
+    fun stopListeningAndSend() {
+        if (status != RoseStatus.LISTENING) return
+        sendAfterStop = true
+        if (offlineActive) offline().stop() else speech.stop()
+    }
+
+    /** Крестик: отменить диктовку и выбросить распознанное. */
+    fun cancelListening() {
+        if (status != RoseStatus.LISTENING) return
+        sendAfterStop = false
+        directDictation = false
+        if (offlineActive) offline().cancel() else speech.cancel()
+        finishDictation()
     }
 
     /** Микрофон островка: распознанное сразу отправляется командой. */
@@ -1586,9 +1620,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             // «Открой X и сделай что-то сложное» или «пролистай и нажми»:
-            // вторую половину не теряем, отдаём агенту.
-            splitChain(body).size > 1 -> {
-                runPhoneAgent(raw, body)
+            // вторую половину не теряем, отдаём агенту. Но только если это
+            // правда просьба: любая живая фраза с запятой или «и» раньше
+            // улетала агенту и он лез в экран вместо разговора.
+            splitChain(body).size > 1 &&
+                settings.smartCommands && IntentRouter.looksLikeAction(body) -> {
+                // Не отдаём агенту сразу: пусть роутер скажет, приказ это или
+                // просто «посмотри, какая погода». Chat уйдёт в обычный разговор.
+                routeIntent(raw)
                 true
             }
 
@@ -1632,9 +1671,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            body.contains("лист") || body.contains("прокрут") ||
-                body.contains("скролл") || body.contains("пролист") ||
-                body.contains("свайп") || body.contains("скип") -> {
+            // «Лист» без уточнения ловит «листья» и «листик» в обычной речи.
+            // Оставляем только явные просьбы листать.
+            SCROLL_WORDS.any { body.contains(it) } -> {
                 val down = !body.contains("вверх")
                 val count = parseCount(body)
                 eyesAction(raw) { scrollNarrated(down, count) }
@@ -1837,6 +1876,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun cleanReply(text: String): String {
         val clean = stripMarkdown(text)
         val lower = clean.lowercase(Locale.ROOT)
+        if (clean.length < 300 && IMAGE_JUNK.any { lower.contains(it) }) {
+            return "Эта модель не видит картинки. Выбери в настройках модель с пометкой " +
+                "«видит фото» или напиши без фото."
+        }
         return if (clean.length < 400 && DENIALS.any { lower.contains(it) }) {
             capabilitiesAnswer()
         } else {
@@ -2145,6 +2188,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Агент по телефону: читает экран, делает шаг, повторяет. */
     private fun runPhoneAgent(raw: String, task: String) {
         val app = getApplication<Application>()
+        // Без глаз агент делает четыре пустых шага и врёт «не получилось».
+        // Лучше сразу сказать правду, что именно не так с доступностью.
+        RoseEyes.problemText(app)?.let { problem ->
+            answerTo(raw, problem)
+            return
+        }
         replyJob?.cancel()
         replyJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
@@ -2220,6 +2269,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         pendingSendAt = 0L
         pendingSendPackage = null
         directDictation = false
+        sendAfterStop = false
+        if (offlineActive) offline().cancel() else speech.cancel()
         narration = ""
         banner = null
         taskActive = false
@@ -2377,8 +2428,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
             appendMessage(userRow)
             status = RoseStatus.THINKING
-            val text = if (requireEyes && !RoseEyes.isEnabled(getApplication())) {
-                RoseEyes.NO_ACCESS
+            val problem = if (requireEyes) RoseEyes.problemText(getApplication()) else null
+            val text = if (problem != null) {
+                problem
             } else {
                 runCatching { block() }.getOrElse { error ->
                     if (error is CancellationException) throw error
@@ -2808,6 +2860,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             "не умею лазить", "не умею открывать", "не залезаю",
             "не имею доступа к приложениям", "не могу открывать прилож",
             "не могу лазить по прилож",
+        )
+
+        /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
+        val IMAGE_JUNK = listOf(
+            "cannot read image", "can not read image", "can't read image",
+            "unable to read image", "does not support image",
+            "doesn't support image", "image input is not supported",
+            "unsupported image", "not support vision",
+        )
+
+        /** Явные просьбы листать: чтобы «листья» в разговоре не крутили экран. */
+        val SCROLL_WORDS = listOf(
+            "пролист", "полист", "листни", "листай", "листать",
+            "прокрут", "скролл", "свайп", "скип",
         )
 
         val AUTOPILOT_EMPTY = setOf("", "включись", "включи", "старт", "поехали", "давай")

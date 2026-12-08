@@ -37,6 +37,8 @@ class OfflineSpeech(
 
     @Volatile private var running = false
     @Volatile private var stopped = false
+    /** Отмена: уже распознанное не отдаём, даже если оно успело накопиться. */
+    @Volatile private var discarded = false
     @Volatile private var record: AudioRecord? = null
 
     fun start() {
@@ -50,6 +52,7 @@ class OfflineSpeech(
         }
         running = true
         stopped = false
+        discarded = false
         Thread({ loop() }, "rose-asr").start()
     }
 
@@ -59,6 +62,12 @@ class OfflineSpeech(
             record?.stop()
         } catch (_: Throwable) {
         }
+    }
+
+    /** Крестик на панели слушания: глушим микрофон и выбрасываем текст. */
+    fun cancel() {
+        discarded = true
+        stop()
     }
 
     fun destroy() {
@@ -130,7 +139,7 @@ class OfflineSpeech(
                 }
                 if (recognizer.isEndpoint(s)) {
                     val finalText = recognizer.getResult(s).text.trim()
-                    if (finalText.isNotEmpty()) {
+                    if (finalText.isNotEmpty() && !discarded) {
                         // Без этой строки в логе не понять, промолчал человек
                         // или распознавание услышало и потеряло фразу.
                         CrashLog.write("asr", "result ${finalText.length}: ${finalText.take(200)}")
@@ -142,7 +151,7 @@ class OfflineSpeech(
                 }
             }
 
-            if (stopped) {
+            if (stopped && !discarded) {
                 // Нажал стоп: забираем то, что уже распознано.
                 val finalText = recognizer.getResult(s).text.trim()
                 if (finalText.isNotEmpty()) {
@@ -151,6 +160,8 @@ class OfflineSpeech(
                 } else {
                     CrashLog.write("asr", "result empty (стоп)")
                 }
+            } else if (discarded) {
+                CrashLog.write("asr", "отменено, текст выброшен")
             }
         } catch (t: Throwable) {
             CrashLog.write("asr", "loop failed: $t")

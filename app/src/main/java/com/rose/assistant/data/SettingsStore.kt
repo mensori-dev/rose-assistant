@@ -39,6 +39,12 @@ data class RoseSettings(
     /** Позиция центра пилюли: 0..1 по ширине и высоте экрана. */
     val islandX: Float = 0.35f,
     val islandY: Float = 0.05f,
+    /** Дом островка — фронтальная камера, как Dynamic Island на iPhone. */
+    val islandCameraHome: Boolean = true,
+    /** Подкрутки от дома: сдвиг в dp и добавка к ширине. */
+    val islandTrimX: Int = 0,
+    val islandTrimY: Int = 0,
+    val islandWidthExtra: Int = 0,
     /** Секунды до сворачивания мини-чата, 0 значит никогда. */
     val islandAutoHide: Int = 0,
     val islandShowReply: Boolean = false,
@@ -166,6 +172,10 @@ class SettingsStore(private val context: Context) {
             islandOpacity = prefs.getFloat(KEY_ISLAND_OPACITY, 0.94f),
             islandX = prefs.getFloat(KEY_ISLAND_X, 0.35f),
             islandY = prefs.getFloat(KEY_ISLAND_Y, 0.05f),
+            islandCameraHome = prefs.getBoolean(KEY_ISLAND_CAMERA, true),
+            islandTrimX = prefs.getInt(KEY_ISLAND_TRIM_X, 0),
+            islandTrimY = prefs.getInt(KEY_ISLAND_TRIM_Y, 0),
+            islandWidthExtra = prefs.getInt(KEY_ISLAND_WIDTH, 0),
             islandAutoHide = prefs.getInt(KEY_ISLAND_AUTOHIDE, 0),
             islandShowReply = prefs.getBoolean(KEY_ISLAND_REPLY, false),
             islandAnimate = prefs.getBoolean(KEY_ISLAND_ANIMATE, true),
@@ -252,6 +262,10 @@ class SettingsStore(private val context: Context) {
             .putFloat(KEY_ISLAND_OPACITY, settings.islandOpacity)
             .putFloat(KEY_ISLAND_X, settings.islandX)
             .putFloat(KEY_ISLAND_Y, settings.islandY)
+            .putBoolean(KEY_ISLAND_CAMERA, settings.islandCameraHome)
+            .putInt(KEY_ISLAND_TRIM_X, settings.islandTrimX)
+            .putInt(KEY_ISLAND_TRIM_Y, settings.islandTrimY)
+            .putInt(KEY_ISLAND_WIDTH, settings.islandWidthExtra)
             .putInt(KEY_ISLAND_AUTOHIDE, settings.islandAutoHide)
             .putBoolean(KEY_ISLAND_REPLY, settings.islandShowReply)
             .putBoolean(KEY_ISLAND_ANIMATE, settings.islandAnimate)
@@ -312,6 +326,10 @@ class SettingsStore(private val context: Context) {
         const val KEY_ISLAND_OPACITY = "island_opacity"
         const val KEY_ISLAND_X = "island_x"
         const val KEY_ISLAND_Y = "island_y"
+        const val KEY_ISLAND_CAMERA = "island_camera_home"
+        const val KEY_ISLAND_TRIM_X = "island_trim_x"
+        const val KEY_ISLAND_TRIM_Y = "island_trim_y"
+        const val KEY_ISLAND_WIDTH = "island_width_extra"
         const val KEY_ISLAND_AUTOHIDE = "island_autohide"
         const val KEY_ISLAND_REPLY = "island_reply"
         const val KEY_ISLAND_ANIMATE = "island_animate"

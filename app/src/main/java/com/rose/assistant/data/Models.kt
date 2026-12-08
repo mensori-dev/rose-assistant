@@ -12,8 +12,8 @@ data class ModelOption(
  * прочитали тестовую картинку, время ответа замерено из терминала.
  */
 val RECOMMENDED_MODELS: List<ModelOption> = listOf(
-    ModelOption("deepseek-v4.1-flash", "по умолчанию, быстрая, живая", vision = true),
-    ModelOption("hy4-flash", "быстрая и лёгкая", vision = true),
+    ModelOption("deepseek-v4.1-flash", "по умолчанию, быстрая, живая, без картинок", blind = true),
+    ModelOption("hy4-flash", "быстрая и лёгкая, без картинок", blind = true),
     ModelOption("hy4", "умнее, но чуть медленнее", vision = true),
     ModelOption("glm-5.3-flash", "лёгкая, отвечает быстро", vision = true),
     ModelOption("glm-5.4", "умнее, для сложных задач", vision = true),

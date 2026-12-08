@@ -53,7 +53,7 @@ class ChatClient {
             val images = recent.count { it.imageBase64 != null }
             if (images > 0) {
                 // Модель без зрения не должна даже ходить в сеть: сразу говорим правду.
-                if (modelOption(settings.model)?.blind == true) {
+                if (isBlind(settings.model)) {
                     throw ChatException(blindMessage(settings.model))
                 }
                 // Диагностика: по логу видно, какая модель получила фото.
@@ -152,7 +152,7 @@ class ChatClient {
                     val snippet = text.take(300).ifBlank { "пустой ответ" }
                     throw ChatException(
                         when {
-                            isImageRejection(text) -> blindMessage(settings.model)
+                            isImageRejection(text) -> imageRejection(settings.model)
 
                             code == 401 || code == 403 ->
                                 "Ключ не подошёл ($code). Проверь его в настройках."
@@ -177,8 +177,8 @@ class ChatClient {
                     // Прокси бывает отвечает 200 и кладёт ошибку простым текстом,
                     // например "ERROR: Cannot read image". Раньше это уезжало
                     // в Piper и Rose читала английскую ошибку вслух.
-                    if (images > 0 && isImageRejection(text)) {
-                        throw ChatException(blindMessage(settings.model))
+                    if (isImageRejection(text)) {
+                        throw ChatException(imageRejection(settings.model))
                     }
                     throw ChatException("Сервер вернул ответ, который я не смогла разобрать.")
                 }
@@ -186,7 +186,7 @@ class ChatClient {
                     val message = error.optString("message").ifBlank { text.take(300) }
                     throw ChatException(
                         if (isImageRejection(message)) {
-                            blindMessage(settings.model)
+                            imageRejection(settings.model)
                         } else {
                             "Сервер вернул ошибку: ${message.take(200)}"
                         },
@@ -205,8 +205,10 @@ class ChatClient {
                     throw ChatException("Сервер вернул ответ, который я не смогла разобрать.")
                 }
                 if (reply.isBlank()) throw ChatException(emptyReply(settings.model))
-                if (images > 0 && isImageRejection(reply)) {
-                    throw ChatException(blindMessage(settings.model))
+                // Английскую ошибку про картинку не показываем и не читаем вслух,
+                // даже если сервер положил её в обычный ответ.
+                if (isImageRejection(reply)) {
+                    throw ChatException(imageRejection(settings.model))
                 }
                 reply
             } catch (e: ChatException) {
@@ -232,6 +234,19 @@ class ChatClient {
         return IMAGE_REJECTIONS.any { lower.contains(it) }
     }
 
+    /**
+     * Сервер отказал в картинке: запоминаем модель как слепую до перезапуска,
+     * чтобы больше не гонять фото в сеть и не ловить ту же ошибку.
+     */
+    private fun imageRejection(model: String): String {
+        runtimeBlind.add(model)
+        CrashLog.write("vision", "модель $model отвергла картинку, помечена слепой")
+        return blindMessage(model)
+    }
+
+    private fun isBlind(model: String): Boolean =
+        modelOption(model)?.blind == true || runtimeBlind.contains(model)
+
     private fun blindMessage(model: String): String =
         "Модель $model не видит картинки. Выбери в настройках основную модель с пометкой " +
             "«видит фото» или отдельную модель для зрения."
@@ -240,6 +255,10 @@ class ChatClient {
         "Модель $model вернула пустой ответ."
 
     private companion object {
+        /** Модели, которые сервер уже назвал слепыми в этом запуске. */
+        private val runtimeBlind: MutableSet<String> =
+            java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
         val IMAGE_REJECTIONS = listOf(
             "cannot read image",
             "can not read image",
@@ -247,8 +266,13 @@ class ChatClient {
             "unable to read image",
             "does not support image",
             "doesn't support image",
+            "do not support image",
             "image input is not supported",
+            "image input not supported",
+            "images are not supported",
             "unsupported image",
+            "not support vision",
+            "does not support vision",
         )
     }
 }

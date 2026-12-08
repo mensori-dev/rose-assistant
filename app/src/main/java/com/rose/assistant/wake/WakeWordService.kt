@@ -11,6 +11,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -24,6 +25,7 @@ import com.rose.assistant.CrashLog
 import com.rose.assistant.MainActivity
 import com.rose.assistant.R
 import com.rose.assistant.data.SettingsStore
+import com.rose.assistant.ui.IslandService
 import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -276,6 +278,14 @@ class WakeWordService : Service() {
     }
 
     private fun onWake() {
+        // Экран горит и островок включён: не вырываем человека из приложения,
+        // а будим пилюлю на камере. Она слушает и отвечает голосом.
+        val store = SettingsStore(this).load()
+        val screenOn = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        if (store.islandEnabled && screenOn && IslandService.wake(this)) {
+            CrashLog.write("wake", "просыпаюсь в островке")
+            return
+        }
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or

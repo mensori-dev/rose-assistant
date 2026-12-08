@@ -94,6 +94,39 @@ object RoseEyes {
 
     fun isConnected(): Boolean = connected != null
 
+    /**
+     * Честно говорит, что мешает глазам прямо сейчас. null — всё в порядке.
+     * Системный список и живое подключение это разные вещи: бывает, доступ
+     * включён, а служба ещё не поднялась после обновления.
+     */
+    fun problemText(context: Context): String? = when {
+        !isEnabled(context) -> NO_ACCESS
+        !isConnected() ->
+            "Доступ к экрану включён, но служба ещё не подключилась. Открой " +
+                "«Экран и руки» и переключи Rose туда-обратно, потом повтори."
+        else -> null
+    }
+
+    /** Самопроверка для экрана «Экран и руки»: что на самом деле работает. */
+    suspend fun health(context: Context): String {
+        if (!isEnabled(context)) {
+            return "Доступ выключен в системе. Rose сейчас не видит экран."
+        }
+        if (!isConnected()) {
+            return "Доступ включён, но служба не подключилась. Переключи Rose " +
+                "в настройках доступности туда-обратно."
+        }
+        val screen = read()
+            ?: return "Служба подключена, но экран не отдаёт текст. Открой любое " +
+                "приложение и проверь ещё раз."
+        val lines = screen.lines.filter { it.isNotBlank() }
+        if (lines.isEmpty()) {
+            return "Служба подключена, но на экране нет читаемого текста."
+        }
+        val app = screen.packageName.ifBlank { "неизвестное приложение" }
+        return "Всё работает. Вижу «$app», ${lines.size} строк текста."
+    }
+
     /** Выдан ли доступ к экрану: проверяем системный список, а не только ссылку. */
     fun isEnabled(context: Context): Boolean {
         val expected = ComponentName(context, RoseAccessibilityService::class.java)

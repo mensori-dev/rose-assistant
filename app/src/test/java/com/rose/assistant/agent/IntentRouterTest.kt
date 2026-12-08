@@ -27,6 +27,33 @@ class IntentRouterTest {
         assertFalse(IntentRouter.looksLikeAction("почему небо синее"))
     }
 
+    /**
+     * Живые фразы с запятыми и «и» раньше улетали телефонному агенту.
+     * Теперь это разговор, а не приказ.
+     */
+    @Test
+    fun emotionalChatIsNotACommand() {
+        assertFalse(
+            IntentRouter.looksLikeAction(
+                "да не, в плане то что меня это заебало, мне до общаги 2 минуты " +
+                    "дойти и пары закончились и тут ебаная опасность",
+            ),
+        )
+        assertFalse(
+            IntentRouter.looksLikeAction(
+                "а ты с характером девочка оказывается хаха и с юмором, сучка ты моя",
+            ),
+        )
+        assertFalse(
+            IntentRouter.looksLikeAction(
+                "это было любя ну ты чего, можно я тебя буду называть сучкой моей",
+            ),
+        )
+        // А настоящая цепочка команд остаётся приказом.
+        assertTrue(IntentRouter.looksLikeAction("открой тикток и пролистай 10"))
+        assertTrue(IntentRouter.looksLikeAction("открой телегу, проверь сообщения"))
+    }
+
     @Test
     fun plainJsonIsParsed() {
         val intent = IntentRouter.parse(

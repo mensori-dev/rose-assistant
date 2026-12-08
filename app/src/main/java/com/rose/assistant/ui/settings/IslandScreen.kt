@@ -44,6 +44,7 @@ import com.rose.assistant.data.ISLAND_ROSE
 import com.rose.assistant.ui.AvatarEmotion
 import com.rose.assistant.ui.AvatarView
 import com.rose.assistant.ui.MascotView
+import kotlin.math.roundToInt
 
 @Composable
 fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
@@ -154,45 +155,89 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        SwitchLine(
+            label = "Дом — фронтальная камера",
+            checked = settings.islandCameraHome,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandCameraHome = value) }
+            },
+        )
+        Text(
+            text = "Пилюля живёт на дырке камеры, как Dynamic Island: просыпается из " +
+                "неё и прячется обратно. Ниже три подкрутки, если села не идеально.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+        )
+
+        TrimSlider(
+            label = "Левее / правее",
+            value = settings.islandTrimX.toFloat(),
+            range = -60f..60f,
+            suffix = "dp",
+        ) { value -> vm.updateSettings { it.copy(islandTrimX = value.toInt()) } }
+
+        TrimSlider(
+            label = "Выше / ниже",
+            value = settings.islandTrimY.toFloat(),
+            range = -24f..72f,
+            suffix = "dp",
+        ) { value -> vm.updateSettings { it.copy(islandTrimY = value.toInt()) } }
+
+        TrimSlider(
+            label = "Шире / уже",
+            value = settings.islandWidthExtra.toFloat(),
+            range = -60f..120f,
+            suffix = "dp",
+        ) { value -> vm.updateSettings { it.copy(islandWidthExtra = value.toInt()) } }
+
+        if (!settings.islandCameraHome) {
             Text(
-                text = "По горизонтали",
+                text = "Своё место",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
             )
-            Slider(
-                value = settings.islandX.coerceIn(0f, 1f),
-                onValueChange = { value ->
-                    vm.updateSettings { it.copy(islandX = value) }
-                },
-                valueRange = 0f..1f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "По вертикали",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Slider(
-                value = settings.islandY.coerceIn(0f, 1f),
-                onValueChange = { value ->
-                    vm.updateSettings { it.copy(islandY = value) }
-                },
-                valueRange = 0f..1f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "По горизонтали",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = settings.islandX.coerceIn(0f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandX = value) }
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "По вертикали",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(
+                    value = settings.islandY.coerceIn(0f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandY = value) }
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
         }
 
         Text(
@@ -245,10 +290,19 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
         )
         TextButton(
             onClick = {
-                vm.updateSettings { it.copy(islandX = 0.35f, islandY = 0.05f) }
+                vm.updateSettings {
+                    it.copy(
+                        islandCameraHome = true,
+                        islandX = 0.35f,
+                        islandY = 0.05f,
+                        islandTrimX = 0,
+                        islandTrimY = 0,
+                        islandWidthExtra = 0,
+                    )
+                }
             },
         ) {
-            Text("Сбросить позицию островка")
+            Text("Вернуть как было")
         }
 
         Text(
@@ -311,6 +365,41 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
         )
 
         Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** Ползунок подкрутки островка: подпись, ползунок и значение в dp. */
+@Composable
+private fun TrimSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    suffix: String,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(120.dp),
+        )
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        )
+        Text(
+            text = "${value.roundToInt()}$suffix",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

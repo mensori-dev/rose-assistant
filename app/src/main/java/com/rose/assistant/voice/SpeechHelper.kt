@@ -19,6 +19,8 @@ class SpeechHelper(
 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    /** Крестик: распознанный текст не отдаём в поле ввода. */
+    private var discarded = false
 
     fun start() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -30,6 +32,7 @@ class SpeechHelper(
             recognizer = createRecognizer()
         }
         listening = true
+        discarded = false
         CrashLog.write("speech", "start")
         recognizer?.startListening(recognizerIntent())
     }
@@ -37,6 +40,14 @@ class SpeechHelper(
     fun stop() {
         if (!listening) return
         recognizer?.stopListening()
+    }
+
+    /** Крестик на панели слушания: глушим распознаватель и выбрасываем текст. */
+    fun cancel() {
+        discarded = true
+        listening = false
+        runCatching { recognizer?.cancel() }
+        onFinished()
     }
 
     fun destroy() {
@@ -81,6 +92,10 @@ class SpeechHelper(
 
                 override fun onResults(results: Bundle?) {
                     listening = false
+                    if (discarded) {
+                        discarded = false
+                        return
+                    }
                     val text = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -97,6 +112,10 @@ class SpeechHelper(
 
                 override fun onError(error: Int) {
                     listening = false
+                    if (discarded) {
+                        discarded = false
+                        return
+                    }
                     CrashLog.write("speech", "error $error")
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,

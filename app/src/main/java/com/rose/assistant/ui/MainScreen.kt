@@ -23,6 +23,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -109,6 +110,9 @@ fun MainScreen(
     onDraftChange: (String) -> Unit,
     level: Float,
     onMicTap: () -> Unit,
+    onCancelListening: () -> Unit,
+    onStopListening: () -> Unit,
+    onStopAndSend: () -> Unit,
     onSendDraft: () -> Unit,
     onAttachImage: (Uri) -> Unit,
     onClearImage: () -> Unit,
@@ -256,6 +260,9 @@ fun MainScreen(
                 onClearImage = onClearImage,
                 onSend = onSendDraft,
                 onMicClick = onMicClick,
+                onCancelListening = onCancelListening,
+                onStopListening = onStopListening,
+                onStopAndSend = onStopAndSend,
             )
         }
     }
@@ -350,6 +357,9 @@ private fun Composer(
     onClearImage: () -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit,
+    onCancelListening: () -> Unit,
+    onStopListening: () -> Unit,
+    onStopAndSend: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -399,68 +409,190 @@ private fun Composer(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                ),
-                modifier = Modifier.weight(1f),
-            ) {
+        AnimatedContent(
+            targetState = status == RoseStatus.LISTENING,
+            transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(120)) },
+            label = "composerMode",
+        ) { listening ->
+            if (listening) {
+                ListeningPanel(
+                    level = level,
+                    onCancel = onCancelListening,
+                    onStop = onStopListening,
+                    onSend = onStopAndSend,
+                )
+            } else {
                 Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onAttach) {
-                        Icon(
-                            imageVector = Icons.Filled.AttachFile,
-                            contentDescription = "Приложить фото",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                         ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = ImeAction.Send,
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
-                        keyboardActions = KeyboardActions(onSend = { onSend() }),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 12.dp),
-                        decorationBox = { inner ->
-                            Box {
-                                if (draft.isBlank()) {
-                                    Text(
-                                        text = "Напиши Rose…",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            .copy(alpha = 0.55f),
-                                    )
-                                }
-                                inner()
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 8.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onAttach) {
+                                Icon(
+                                    imageVector = Icons.Filled.AttachFile,
+                                    contentDescription = "Приложить фото",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        .copy(alpha = 0.8f),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
-                        },
-                    )
-                    MicButton(status = status, level = level, onClick = onMicClick)
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = onDraftChange,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Send,
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                ),
+                                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 12.dp),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (draft.isBlank()) {
+                                            Text(
+                                                text = "Напиши Rose…",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    .copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                            MicButton(status = status, level = level, onClick = onMicClick)
+                        }
+                    }
+
+                    Spacer(Modifier.width(8.dp))
+
+                    SendButton(canSend = canSend, onClick = onSend)
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.width(8.dp))
+/**
+ * Панель слушания как в OpenCode: слева отмена, по центру дорожка точек,
+ * которая дышит от громкости, справа стоп и отправка.
+ */
+@Composable
+private fun ListeningPanel(
+    level: Float,
+    onCancel: () -> Unit,
+    onStop: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(
+                width = 1.dp,
+                color = RoseBloodSoft.copy(alpha = 0.55f),
+            ),
+            modifier = Modifier.weight(1f),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 4.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onCancel) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Отменить диктовку",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "СЛУШАЮ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RoseBloodSoft,
+                        letterSpacing = 2.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    VoiceWave(
+                        level = level,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp),
+                    )
+                }
+                IconButton(onClick = onStop) {
+                    Icon(
+                        imageVector = Icons.Filled.Stop,
+                        contentDescription = "Остановить и оставить текст",
+                        tint = Color(0xFFFFEDF1),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
 
-            SendButton(canSend = canSend, onClick = onSend)
+        Spacer(Modifier.width(8.dp))
+
+        SendButton(canSend = true, onClick = onSend)
+    }
+}
+
+/**
+ * Дорожка точек: тихо — почти ровная линия, громко — живые волны.
+ * Уровень сглаживаем, чтобы точки не дёргались от каждого кадра.
+ */
+@Composable
+private fun VoiceWave(level: Float, modifier: Modifier = Modifier) {
+    val smoothed by animateFloatAsState(
+        targetValue = level.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 110, easing = LinearEasing),
+        label = "waveLevel",
+    )
+    val clock by rememberInfiniteTransition(label = "wave").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(900, easing = LinearEasing)),
+        label = "waveClock",
+    )
+    Canvas(modifier = modifier) {
+        val count = 11
+        val step = size.width / (count + 1)
+        val centerY = size.height / 2f
+        for (index in 0 until count) {
+            val envelope = 1f - kotlin.math.abs(index - (count - 1) / 2f) / count
+            val phase = sin(clock * 6.28f + index * 0.85f) * 0.5f + 0.5f
+            val y = centerY + (phase - 0.5f) * smoothed * size.height * 0.7f
+            val radius = (1.6f + 3.2f * smoothed * envelope).dp.toPx()
+            drawCircle(
+                color = if (index % 2 == 0) RoseBlood else RoseBloodSoft,
+                radius = radius.coerceAtLeast(1.2f.dp.toPx()),
+                center = Offset(step * (index + 1), y),
+            )
         }
     }
 }

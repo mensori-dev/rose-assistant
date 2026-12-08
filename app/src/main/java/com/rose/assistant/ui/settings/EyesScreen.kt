@@ -8,9 +8,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,15 +21,30 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.automation.RoseEyes
+import kotlinx.coroutines.launch
 
 @Composable
 fun EyesScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = vm.settings
     var eyesOn by remember { mutableStateOf(RoseEyes.isEnabled(context)) }
+    val scope = rememberCoroutineScope()
+    var health by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+
+    fun check() {
+        checking = true
+        scope.launch {
+            health = RoseEyes.health(context)
+            checking = false
+        }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         eyesOn = RoseEyes.isEnabled(context)
+        check()
     }
+    LaunchedEffect(Unit) { check() }
 
     SectionScaffold(title = "Экран и руки", onBack = onBack) {
         SectionTitle("Экран и руки")
@@ -53,6 +70,26 @@ fun EyesScreen(vm: RoseViewModel, onBack: () -> Unit) {
         ) {
             Text(if (eyesOn) "Настройки доступности" else "Открыть настройки доступности")
         }
+        Text(
+            text = if (checking) "Проверяю…" else (health ?: "Самопроверка не запускалась."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+        )
+        Button(
+            onClick = { check() },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Проверить ещё раз")
+        }
+        Text(
+            text = "Если Android пишет «Сервис работает некорректно», открой " +
+                "переключатель Rose и включи заново. Причину падения я пишу в журнал, " +
+                "его можно отправить из раздела «Помощь».",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+        )
         Text(
             text = "В списке служб найди Rose и включи. Android предупредит, что она " +
                 "видит экран: так и есть, это и есть глаза.",
