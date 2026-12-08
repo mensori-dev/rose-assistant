@@ -42,6 +42,7 @@ class RoseAgent(
         task: String,
         onProgress: (String) -> Unit,
         onStepDone: suspend (String) -> Unit = {},
+        onCounter: (Int, Int) -> Unit = { _, _ -> },
     ): String {
         if (!settings.isConfigured) return "Сначала заполни настройки API."
         if (!RoseEyes.isEnabled(context)) return RoseEyes.NO_ACCESS
@@ -80,6 +81,7 @@ class RoseAgent(
             }
             emptyWaits = 0
             val counter = if (maxSteps > 0) "шаг ${step + 1} из $maxSteps…" else "шаг ${step + 1}…"
+            onCounter(step + 1, maxSteps)
             onProgress("Смотрю экран, $counter")
             val full = lines.joinToString("\n")
             val snapshot = if (full.length > 3000) {

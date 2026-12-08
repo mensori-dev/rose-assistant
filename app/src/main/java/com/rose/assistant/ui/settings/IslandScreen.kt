@@ -66,8 +66,10 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
         Text(
             text = "Пилюля с лицом Rose поверх любых приложений: статус, её ответ и " +
-                "поле команды. Тап по островку раскрывает ввод и микрофон, команда " +
-                "уходит в тот же чат, приложение открывать не надо.",
+                "поле команды. Во время задачи «сделай на телефоне …» снизу " +
+                "появляется полоска «шаг N из M» и кнопка стоп. Тап по островку " +
+                "раскрывает ввод и микрофон, команда уходит в тот же чат, " +
+                "приложение открывать не надо.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),

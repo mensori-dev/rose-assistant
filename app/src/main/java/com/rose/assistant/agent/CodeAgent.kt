@@ -30,12 +30,17 @@ class CodeAgent(
         val message: String = "",
     )
 
-    suspend fun run(task: String, onProgress: (String) -> Unit): String {
+    suspend fun run(
+        task: String,
+        onProgress: (String) -> Unit,
+        onCounter: (Int, Int) -> Unit = { _, _ -> },
+    ): String {
         val agentSettings = settings.copy(personality = prompt(settings))
         val history = mutableListOf<ChatMessage>()
         history += ChatMessage(role = "user", content = "Задача: $task")
 
         repeat(MAX_STEPS) { index ->
+            onCounter(index + 1, MAX_STEPS)
             onProgress("Думаю, шаг ${index + 1} из $MAX_STEPS…")
             val reply = client.complete(
                 settings = agentSettings,
@@ -180,7 +185,7 @@ class CodeAgent(
             "затем finish с честным итогом. Не обещай того, что не сделала."
     }
 
-    private companion object {
+    companion object {
         const val MAX_STEPS = 12
         const val WORKFLOW = "android.yml"
     }

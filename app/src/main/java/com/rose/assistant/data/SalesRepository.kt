@@ -11,6 +11,7 @@ import com.rose.assistant.data.local.Channels
 import com.rose.assistant.data.local.ChatMessageRow
 import com.rose.assistant.data.local.FollowUp
 import com.rose.assistant.data.local.ImportResult
+import com.rose.assistant.data.local.JournalRow
 import com.rose.assistant.data.local.Lead
 import com.rose.assistant.data.local.LeadStatus
 import com.rose.assistant.data.local.PlannedMessage
@@ -217,6 +218,34 @@ class SalesRepository(context: Context) {
             return result
         }
     }
+
+    /** Журнал отправок: каждое ушедшее сообщение, свежие сверху. */
+    fun outboundJournal(since: Long = 0L, limit: Int = 500): List<JournalRow> {
+        db.readableDatabase.rawQuery(
+            """
+            SELECT m.created_at AS at, l.name AS name, m.channel AS channel, m.text AS text
+            FROM messages m LEFT JOIN leads l ON l.id = m.lead_id
+            WHERE m.direction = 'out' AND m.created_at >= ?
+            ORDER BY m.created_at DESC LIMIT ?
+            """.trimIndent(),
+            arrayOf(since.toString(), limit.toString()),
+        ).use { cursor ->
+            val result = ArrayList<JournalRow>()
+            while (cursor.moveToNext()) {
+                result += JournalRow(
+                    createdAt = cursor.getLong(0),
+                    leadName = cursor.getString(1).orEmpty().ifBlank { "Без имени" },
+                    channel = cursor.getString(2).orEmpty(),
+                    text = cursor.getString(3).orEmpty(),
+                )
+            }
+            return result
+        }
+    }
+
+    /** Сегодняшние отправки для раздела «Журнал» в отчётах. */
+    fun outboundToday(limit: Int = 60): List<JournalRow> =
+        outboundJournal(startOfToday(), limit)
 
     fun counts(): SalesCounts {
         val db = db.readableDatabase

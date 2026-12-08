@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -72,6 +74,10 @@ class IslandService : Service() {
     private var avatar: AvatarView? = null
     private var mascotView: MascotView? = null
     private var statusView: TextView? = null
+    private var stopView: TextView? = null
+    private var progressView: ProgressView? = null
+    private var stepView: TextView? = null
+    private var progressRow: LinearLayout? = null
     private var chatList: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var input: EditText? = null
@@ -87,6 +93,9 @@ class IslandService : Service() {
     private var lastMessageId = -1L
     private var userScrolledUp = false
     private var roamPausedUntil = 0L
+    private var lastIslandX = -1f
+    private var lastIslandY = -1f
+    private var lastRoamKey = ""
 
     private val rose: RoseViewModel
         get() = (application as RoseApplication).rose
@@ -179,6 +188,10 @@ class IslandService : Service() {
         avatar = null
         mascotView = null
         statusView = null
+        stopView = null
+        progressView = null
+        stepView = null
+        progressRow = null
         chatList = null
         scroll = null
         input = null
@@ -215,24 +228,63 @@ class IslandService : Service() {
     }
 
     private fun buildCollapsed(container: FrameLayout) {
+        val width = panelWidth().coerceAtMost(screenWidth() - dp(12))
         val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
-            setPadding(dp(6), dp(4), dp(9), dp(4))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnTouchListener(DragTouch())
         }
-        panel.addView(makeMascot())
         panelView = panel
 
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        panel.addView(row)
+        row.addView(makeMascot())
+
         val text = label("На связи", size = if (settings.islandSize == 0) 11f else 12f).apply {
-            maxWidth = panelWidth() - mascotSize() - dp(24)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(7), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         statusView = text
-        panel.addView(text)
+        row.addView(text)
+
+        val stop = roundIcon("■") { rose.requestStop() }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                marginStart = dp(4)
+            }
+            visibility = View.GONE
+        }
+        stopView = stop
+        row.addView(stop)
+
+        val progress = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(5) }
+        }
+        progressRow = progress
+        val bar = ProgressView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(4), 1f)
+        }
+        progressView = bar
+        progress.addView(bar)
+        val step = label("", 9f, 0xFFC9B2B8.toInt()).apply {
+            setPadding(dp(7), 0, dp(2), 0)
+        }
+        stepView = step
+        progress.addView(step)
+        panel.addView(progress)
 
         container.setOnClickListener(null)
         container.addView(panel)
@@ -295,8 +347,15 @@ class IslandService : Service() {
         statusView = status
         titles.addView(status)
         header.addView(titles)
+        header.addView(
+            label("■", 14f, 0xFFE24A64.toInt()).apply {
+                setPadding(dp(6), 0, dp(2), 0)
+                visibility = View.GONE
+                setOnClickListener { rose.requestStop() }
+            }.also { stopView = it },
+        )
         header.addView(label("×", 22f, 0xFFC9B2B8.toInt()).apply {
-            setPadding(dp(8), 0, dp(4), dp(4))
+            setPadding(dp(10), 0, dp(6), dp(6))
             setOnClickListener { closeChat() }
         })
         panel.addView(header)
@@ -519,6 +578,9 @@ class IslandService : Service() {
                     narration = rose.narration,
                     messages = rose.messages,
                     settings = rose.settings,
+                    taskActive = rose.taskActive,
+                    taskStep = rose.taskStep,
+                    taskMax = rose.taskMax,
                 )
             }.distinctUntilChanged().collect { state ->
                 runCatching { applyState(state) }
@@ -538,7 +600,15 @@ class IslandService : Service() {
             return
         }
         panelView?.background = rounded(panelColor(), 22f, 0xFF5A1A28.toInt())
-        if (!expanded) applyPosition()
+
+        // Пилюля фиксированной ширины, а позицию пересчитываем только когда
+        // она реально поменялась. Раньше пересчёт шёл на каждый тик состояния
+        // (шаг, фраза, даже уровень громкости), и от длинных статусов пилюля
+        // ползла по экрану.
+        val moved = settings.islandX != lastIslandX || settings.islandY != lastIslandY
+        lastIslandX = settings.islandX
+        lastIslandY = settings.islandY
+        if (!expanded && moved) applyPosition()
 
         val text = statusText(newState)
         statusView?.text = text
@@ -546,6 +616,26 @@ class IslandService : Service() {
         val level = if (newState.status == RoseStatus.SPEAKING) newState.level else 0f
         avatar?.setState(emotion, level, settings.islandAnimate)
         mascotView?.setState(emotion, level, settings.islandAnimate)
+
+        // Режим задачи: полоска шагов и кнопка стоп. В простое лишнего нет.
+        val working = newState.taskActive
+        val busy = working || newState.status != RoseStatus.IDLE
+        stopView?.visibility = if (busy) View.VISIBLE else View.GONE
+        progressRow?.visibility = if (working) View.VISIBLE else View.GONE
+        val bounded = working && newState.taskMax > 0
+        progressView?.visibility = if (bounded) View.VISIBLE else View.GONE
+        progressView?.fraction = if (newState.taskMax > 0) {
+            newState.taskStep.toFloat() / newState.taskMax
+        } else {
+            0f
+        }
+        progressView?.invalidate()
+        stepView?.text = if (newState.taskMax > 0) {
+            "шаг ${newState.taskStep} из ${newState.taskMax}"
+        } else {
+            "шаг ${newState.taskStep}"
+        }
+
         val notifText = if (newState.status == RoseStatus.LISTENING) "Слушаю…" else text
         updateNotification(notifText)
 
@@ -564,7 +654,13 @@ class IslandService : Service() {
         } else {
             hideJob?.cancel()
         }
-        setupRoam()
+
+        // Прогулки перезапускаем только при смене настроек, а не на каждый тик.
+        val roamKey = "${settings.islandRoam}|${settings.islandStyle}|$expanded"
+        if (roamKey != lastRoamKey) {
+            lastRoamKey = roamKey
+            setupRoam()
+        }
     }
 
     private fun statusText(state: UiState): String {
@@ -788,9 +884,28 @@ class IslandService : Service() {
         val narration: String,
         val messages: List<UiMessage>,
         val settings: RoseSettings,
+        val taskActive: Boolean,
+        val taskStep: Int,
+        val taskMax: Int,
     ) {
         val lastReply: String?
             get() = messages.lastOrNull { !it.fromUser }?.text
+    }
+
+    /** Тонкая полоска прогресса шагов задачи. */
+    private inner class ProgressView(context: android.content.Context) : View(context) {
+        var fraction = 0f
+        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2EFFFFFF }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE24A64.toInt() }
+
+        override fun onDraw(canvas: Canvas) {
+            val h = height.toFloat()
+            if (h <= 0f) return
+            val r = h / 2f
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, track)
+            val w = width * fraction.coerceIn(0f, 1f)
+            if (w >= h) canvas.drawRoundRect(0f, 0f, w, h, r, r, fill)
+        }
     }
 
     companion object {

@@ -78,6 +78,14 @@ data class PlannedMessage(val leadId: Long, val text: String)
 
 data class ImportResult(val added: Int, val skipped: Int)
 
+/** Строка журнала отправок: кого, когда и что написали. */
+data class JournalRow(
+    val createdAt: Long,
+    val leadName: String,
+    val channel: String,
+    val text: String,
+)
+
 data class SalesCounts(
     val total: Int,
     val free: Int,

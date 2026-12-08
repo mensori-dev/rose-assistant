@@ -1,5 +1,7 @@
 package com.rose.assistant.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,12 +26,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.rose.assistant.SalesViewModel
 import com.rose.assistant.data.local.Approval
 import com.rose.assistant.data.local.FollowUp
+import com.rose.assistant.data.local.JournalRow
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
@@ -43,6 +47,11 @@ import java.util.Locale
 
 @Composable
 fun ReportsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
+    val journalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        uri?.let { vm.exportJournalTo(it) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -132,6 +141,36 @@ fun ReportsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
                         onOpen = { vm.openChatWith(followUp.lead.phone, "") },
                         onDone = { vm.followUpDone(followUp.lead) },
                     )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Журнал отправок · сегодня ${vm.journal.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { journalLauncher.launch(journalFileName()) }) {
+                        Text("Выгрузить txt")
+                    }
+                }
+            }
+            if (vm.journal.isEmpty()) {
+                item {
+                    EmptyLine(
+                        "Сегодня ещё никому не писали. Сюда попадает каждое ушедшее " +
+                            "сообщение: из партий, автоответы и ручные отправки.",
+                    )
+                }
+            } else {
+                items(vm.journal) { row ->
+                    JournalCard(row)
                 }
             }
         }
@@ -248,6 +287,46 @@ private fun FollowUpCard(followUp: FollowUp, onOpen: () -> Unit, onDone: () -> U
 
 private fun formatDay(millis: Long): String =
     SimpleDateFormat("dd.MM", Locale.forLanguageTag("ru")).format(Date(millis))
+
+@Composable
+private fun JournalCard(row: JournalRow) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(
+                    text = row.leadName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatTime(row.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (row.text.isNotBlank()) {
+                Text(
+                    text = row.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun formatTime(millis: Long): String =
+    SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru")).format(Date(millis))
+
+private fun journalFileName(): String =
+    "contacted-" + SimpleDateFormat("yyyy-MM-dd", Locale.forLanguageTag("ru")).format(Date()) + ".txt"
 
 @Composable
 private fun PermissionsCard() {

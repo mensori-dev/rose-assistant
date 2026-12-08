@@ -145,6 +145,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     var narration by mutableStateOf("")
         private set
 
+    /** Задача идёт прямо сейчас: островок показывает шаги и кнопку стоп. */
+    var taskActive by mutableStateOf(false)
+        private set
+
+    /** Номер текущего шага задачи, 0 пока задача не началась. */
+    var taskStep by mutableStateOf(0)
+        private set
+
+    /** Всего шагов в задаче, 0 значит без лимита. */
+    var taskMax by mutableStateOf(0)
+        private set
+
     /** Текст в поле ввода: диктовка падает сюда, отправка по кнопке. */
     var draft by mutableStateOf("")
         private set
@@ -702,6 +714,33 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
         directDictation = true
         onMicTap()
+    }
+
+    /**
+     * Кнопка стоп на островке: обрывает шаги, речь и диктовку. Если ничего
+     * не происходит, молчим: кнопки в простое и так не видно.
+     */
+    fun requestStop() {
+        if (status == RoseStatus.IDLE && !taskActive && partial.isBlank()) return
+        stopEverything()
+        answerTo("стоп", "Стою.")
+    }
+
+    /**
+     * Пока блок работает, островок в режиме задачи: шаги, полоска, стоп.
+     * finally гарантирует сброс и при отмене («стоп» посреди шага).
+     */
+    private suspend fun taskSection(max: Int, block: suspend () -> String): String {
+        taskActive = true
+        taskStep = 0
+        taskMax = max
+        try {
+            return block()
+        } finally {
+            taskActive = false
+            taskStep = 0
+            taskMax = 0
+        }
     }
 
     /** Приложить фото из галереи или скринов. */
@@ -1683,9 +1722,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun executeChain(steps: List<ChainStep>): String {
+        taskActive = true
+        taskStep = 0
+        taskMax = steps.size
+        try {
+            return executeChainSteps(steps)
+        } finally {
+            taskActive = false
+            taskStep = 0
+            taskMax = 0
+        }
+    }
+
+    private suspend fun executeChainSteps(steps: List<ChainStep>): String {
         val done = ArrayList<String>()
         var read: String? = null
-        for (step in steps) {
+        for ((index, step) in steps.withIndex()) {
+            taskStep = index + 1
             when (step.kind) {
                 "open" -> {
                     val result = openAndMaybeRead(step.value, false)
@@ -1910,17 +1963,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
             appendMessage(userRow)
             status = RoseStatus.THINKING
-            val text = runCatching {
-                RoseAgent(app, settings, client, goSessionId, settings.agentMaxSteps)
-                    .run(
-                        task = task,
-                        onProgress = { step -> banner = step },
-                        onStepDone = { action -> narrateStep(action) },
-                    )
-            }.getOrElse { error ->
-                if (error is CancellationException) throw error
-                CrashLog.write("agent", "телефон: $error")
-                "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+            val text = taskSection(settings.agentMaxSteps.coerceAtLeast(0)) {
+                runCatching {
+                    RoseAgent(app, settings, client, goSessionId, settings.agentMaxSteps)
+                        .run(
+                            task = task,
+                            onProgress = { step -> banner = step },
+                            onStepDone = { action -> narrateStep(action) },
+                            onCounter = { step, max ->
+                                taskStep = step
+                                taskMax = max
+                            },
+                        )
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    CrashLog.write("agent", "телефон: $error")
+                    "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+                }
             }
             banner = null
             val clean = stripMarkdown(text)
@@ -1975,6 +2034,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         pendingSendPackage = null
         directDictation = false
         narration = ""
+        banner = null
+        taskActive = false
+        taskStep = 0
+        taskMax = 0
         Voice.stop()
         partial = ""
         status = RoseStatus.IDLE
@@ -1994,13 +2057,22 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 settings.githubToken.isBlank() ->
                     "Для кода нужен токен GitHub: Настройки → «Код на телефоне»."
 
-                else -> runCatching {
-                    CodeAgent(app, settings, client, github, goSessionId)
-                        .run(task) { step -> banner = step }
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    CrashLog.write("agent", "код: $error")
-                    "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+                else -> taskSection(CodeAgent.MAX_STEPS) {
+                    runCatching {
+                        CodeAgent(app, settings, client, github, goSessionId)
+                            .run(
+                                task,
+                                onProgress = { step -> banner = step },
+                                onCounter = { step, max ->
+                                    taskStep = step
+                                    taskMax = max
+                                },
+                            )
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        CrashLog.write("agent", "код: $error")
+                        "Не получилось: ${error.message ?: error.javaClass.simpleName}."
+                    }
                 }
             }
             banner = null

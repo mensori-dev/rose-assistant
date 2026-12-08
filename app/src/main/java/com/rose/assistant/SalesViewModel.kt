@@ -15,8 +15,10 @@ import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.local.Approval
 import com.rose.assistant.data.local.Batch
 import com.rose.assistant.data.local.BatchItem
+import com.rose.assistant.data.local.Channels
 import com.rose.assistant.data.local.ChatMessageRow
 import com.rose.assistant.data.local.FollowUp
+import com.rose.assistant.data.local.JournalRow
 import com.rose.assistant.data.local.Lead
 import com.rose.assistant.data.local.LeadStatus
 import com.rose.assistant.data.local.PlannedMessage
@@ -26,6 +28,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class SalesViewModel(app: Application) : AndroidViewModel(app) {
@@ -62,6 +67,10 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     var approvals by mutableStateOf<List<Approval>>(emptyList())
         private set
 
+    /** Что сегодня ушло наружу: партия, автоответы, ручные отправки. */
+    var journal by mutableStateOf<List<JournalRow>>(emptyList())
+        private set
+
     var banner by mutableStateOf<String?>(null)
         private set
 
@@ -80,6 +89,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         val approvals: List<Approval>,
         val batch: Batch?,
         val items: List<BatchItem>,
+        val journal: List<JournalRow>,
     )
 
     /** Всё чтение из базы уходит на IO: на главном потоке остаются только снимки состояния. */
@@ -93,6 +103,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
                 approvals = repo.pendingApprovals(),
                 batch = batch,
                 items = batch?.let { repo.batchItems(it.id) } ?: emptyList(),
+                journal = repo.outboundToday(),
             )
         }
         leads = snapshot.leads
@@ -101,6 +112,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         approvals = snapshot.approvals
         batch = snapshot.batch
         items = snapshot.items
+        journal = snapshot.journal
     }
 
     fun setFilter(status: String?) {
@@ -203,6 +215,38 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
                 banner = "Таблица выгружена. Открой её в Google Таблицах или Excel."
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось выгрузить таблицу."
+            }
+        }
+    }
+
+    /**
+     * Журнал отправок одним текстовым файлом: дата · канал · имя · текст.
+     * Так «кого уже contacted» видно глазами и его можно скинуть на компьютер.
+     */
+    fun exportJournalTo(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val rows = repo.outboundJournal()
+                    val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.forLanguageTag("ru"))
+                    val lines = rows.asReversed().joinToString("\n") { row ->
+                        val channel = when (row.channel) {
+                            Channels.VK -> "ВК"
+                            else -> "WhatsApp"
+                        }
+                        val text = row.text.replace('\n', ' ')
+                        "${stamp.format(Date(row.createdAt))} · $channel · ${row.leadName} · $text"
+                    }
+                    val header = "Журнал отправок Rose · выгружено ${stamp.format(Date())}" +
+                        " · записей: ${rows.size}"
+                    val content = (header + "\n\n" + lines).trim() + "\n"
+                    val output = getApplication<Application>().contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Файл не открылся.")
+                    output.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                }
+                banner = "Журнал выгружен: contacted-файл готов."
+            } catch (e: Exception) {
+                banner = e.message ?: "Не получилось выгрузить журнал."
             }
         }
     }
