@@ -41,6 +41,7 @@ import com.rose.assistant.automation.ScenarioRunner
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
+import com.rose.assistant.data.KNOWLEDGE_PATH
 import com.rose.assistant.data.MemoryStore
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
@@ -347,6 +348,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             apiKey = new.apiKey.trim(),
             model = new.model.trim(),
             personality = new.personality.ifBlank { DEFAULT_PERSONALITY },
+            knowledge = new.knowledge.ifBlank { store.bundledKnowledge() },
             speechRate = new.speechRate.coerceIn(0.6f, 1.6f),
             speechPitch = new.speechPitch.coerceIn(0.7f, 1.4f),
             readIncoming = new.readIncoming,
@@ -366,6 +368,22 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 if (error != null) voiceError = "Живой голос не завёлся: $error"
             }
         }
+    }
+
+    /**
+     * Тянет знания о хозяине из репозитория (knowledge/owner.md) и сохраняет
+     * их на телефоне. Возвращает строку для экрана «Характер».
+     */
+    suspend fun pullKnowledge(): String {
+        if (settings.githubToken.isBlank()) {
+            error("Нужен токен GitHub: «Настройки» → «Код на телефоне».")
+        }
+        val text = github.readFile(settings, KNOWLEDGE_PATH)
+            ?: error("В репозитории нет файла $KNOWLEDGE_PATH.")
+        val clean = text.trim()
+        if (clean.isBlank()) error("Файл $KNOWLEDGE_PATH пустой.")
+        saveSettings(settings.copy(knowledge = clean))
+        return "Знания обновились: ${clean.length} знаков."
     }
 
     fun usePiperVoice() {

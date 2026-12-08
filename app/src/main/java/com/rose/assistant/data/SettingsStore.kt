@@ -9,6 +9,11 @@ data class RoseSettings(
     val apiKey: String = "",
     val model: String = "deepseek-v4.1-flash",
     val personality: String = DEFAULT_PERSONALITY,
+    /**
+     * Знания о хозяине: прайс, стиль общения, правила. Клеятся в системный
+     * промпт после характера. Пусто — значит взять встроенный файл.
+     */
+    val knowledge: String = "",
     val voiceName: String = "",
     val speechRate: Float = 1.0f,
     /** Тон голоса: 1.0 как есть, выше — моложе и звонче. */
@@ -85,6 +90,9 @@ const val DEFAULT_PERSONALITY: String =
         "или языковая модель, не читай лекций, не используй канцелярит. Если не " +
         "расслышала или не поняла вопрос, попроси повторить одной короткой фразой."
 
+/** Файл знаний о хозяине: так же называется в assets и в репозитории. */
+const val KNOWLEDGE_PATH = "knowledge/owner.md"
+
 /**
  * Что Rose умеет на телефоне. Клеится к характеру в одном системном сообщении,
  * чтобы модель не отвечала «я в приложения не лезу» даже вторым промптом.
@@ -116,7 +124,7 @@ fun aliasKey(query: String): String =
         .trim()
         .replace(Regex("\\s+"), " ")
 
-class SettingsStore(context: Context) {
+class SettingsStore(private val context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("rose", Context.MODE_PRIVATE)
@@ -138,6 +146,9 @@ class SettingsStore(context: Context) {
             apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
             model = prefs.getString(KEY_MODEL, "") ?: "",
             personality = prefs.getString(KEY_PERSONALITY, null) ?: DEFAULT_PERSONALITY,
+            knowledge = prefs.getString(KEY_KNOWLEDGE, null)
+                ?.takeIf { it.isNotBlank() }
+                ?: bundledKnowledge(),
             voiceName = prefs.getString(KEY_VOICE, "") ?: "",
             speechRate = prefs.getFloat(KEY_RATE, 1.0f),
             speechPitch = prefs.getFloat(KEY_PITCH, 1.0f),
@@ -255,14 +266,35 @@ class SettingsStore(context: Context) {
             .putString(KEY_GH_REPO, settings.githubRepo)
             .putString(KEY_GH_BRANCH, settings.githubBranch)
             .putString(KEY_MONITOR_PACKAGES, settings.monitorPackages)
+            .putString(KEY_KNOWLEDGE, knowledgeToStore(settings.knowledge))
             .apply()
     }
+
+    /**
+     * Встроенные знания не дублируем в prefs: иначе обновление приложения
+     * с новым owner.md не доедет до того, кто хоть раз сохранял настройки.
+     * Пустая строка — тоже «взять встроенные».
+     */
+    private fun knowledgeToStore(value: String): String {
+        val clean = value.trim()
+        if (clean.isEmpty() || clean == bundledKnowledge()) return ""
+        return value
+    }
+
+    /** Знания о хозяине, вшитые в APK: assets/knowledge/owner.md. */
+    fun bundledKnowledge(): String = runCatching {
+        context.assets.open(KNOWLEDGE_PATH)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+            .trim()
+    }.getOrDefault("")
 
     private companion object {
         const val KEY_API_URL = "api_url"
         const val KEY_API_KEY = "api_key"
         const val KEY_MODEL = "model"
         const val KEY_PERSONALITY = "personality"
+        const val KEY_KNOWLEDGE = "knowledge"
         const val KEY_VOICE = "voice"
         const val KEY_RATE = "speech_rate"
         const val KEY_PITCH = "speech_pitch"

@@ -82,6 +82,13 @@ class ChatClient {
                             if (capabilities != null) {
                                 if (isNotEmpty()) append("\n\n")
                                 append(capabilities)
+                                // Знания о хозяине нужны только в разговоре:
+                                // агенту кода и сборщику памяти они мешают.
+                                val knowledge = settings.knowledge.trim()
+                                if (knowledge.isNotEmpty()) {
+                                    append("\n\n")
+                                    append(knowledge)
+                                }
                             }
                         }
                         put(JSONObject().put("role", "system").put("content", systemText))
