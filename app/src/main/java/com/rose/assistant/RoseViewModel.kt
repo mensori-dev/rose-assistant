@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.agent.CodeAgent
 import com.rose.assistant.agent.IntentRouter
+import com.rose.assistant.agent.MemoryAgent
 import com.rose.assistant.agent.RoseAgent
 import com.rose.assistant.agent.RoseIntent
 import com.rose.assistant.api.ChatClient
@@ -23,6 +24,11 @@ import com.rose.assistant.api.GitHubClient
 import com.rose.assistant.automation.ApkInstaller
 import com.rose.assistant.automation.BatchService
 import com.rose.assistant.automation.DangerousActions
+import com.rose.assistant.automation.DigestBuilder
+import com.rose.assistant.automation.DigestGate
+import com.rose.assistant.automation.DigestScheduler
+import com.rose.assistant.automation.FollowUpScheduler
+import com.rose.assistant.automation.FollowUpService
 import com.rose.assistant.automation.InstalledApps
 import com.rose.assistant.automation.PhoneClock
 import com.rose.assistant.automation.ReminderScheduler
@@ -44,6 +50,10 @@ import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.data.reminders.TimeParser
+import com.rose.assistant.data.notes.Note
+import com.rose.assistant.data.notes.NoteCommand
+import com.rose.assistant.data.notes.NoteCommands
+import com.rose.assistant.data.notes.NoteStore
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.IslandService
 import com.rose.assistant.vision.ScreenNarrator
@@ -64,9 +74,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 enum class RoseStatus { IDLE, LISTENING, THINKING, SPEAKING }
@@ -90,7 +98,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val github = GitHubClient()
     private val chat = ChatRepository(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
-    private val chatPrefs = app.getSharedPreferences("rose_chat", Application.MODE_PRIVATE)
 
     var settings by mutableStateOf(store.load())
         private set
@@ -105,6 +112,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Растёт при правках напоминаний. */
     var reminderRevision by mutableStateOf(0)
+        private set
+
+    /** Растёт при правках копилки заметок. */
+    var noteRevision by mutableStateOf(0)
         private set
 
     var status by mutableStateOf(RoseStatus.IDLE)
@@ -299,25 +310,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Утренняя сводка: один раз в день, после 9 утра, приходит сообщением в чат.
-     * Считает только то, что уже есть в базе продаж.
+     * Текст собирает общий DigestBuilder, чтобы сервис по будильнику и открытие
+     * приложения говорили одно и то же.
      */
     private fun maybePostDigest(): String? {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (chatPrefs.getString(KEY_DIGEST_DAY, "") == today) return null
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (hour < 9) return null
-        val counts = runCatching { SalesRepository(getApplication()).counts() }.getOrNull() ?: return null
-        if (counts.total == 0) return null
-        val text = if (hour < 12) {
-            "Доброе утро. Сводка: свободных ${counts.free}, ответили ${counts.replied}, " +
-                "ждут твоего решения ${counts.pendingApprovals}. Партию соберу в 9:30, " +
-                "всё по обходу в разделе «Работа»."
-        } else {
-            "Сводка за день: свободных ${counts.free}, ответили ${counts.replied}, " +
-                "ждут твоего решения ${counts.pendingApprovals}. Всё по обходу в разделе «Работа»."
-        }
+        val app = getApplication<Application>()
+        if (DigestGate.wasSentToday(app)) return null
+        val text = runCatching { DigestBuilder.collect(app) }.getOrNull()
+        if (text.isNullOrBlank()) return null
         chat.insert(fromUser = false, text = text)
-        chatPrefs.edit().putString(KEY_DIGEST_DAY, today).apply()
+        DigestGate.markSent(app)
         return text
     }
 
@@ -448,6 +452,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         store.save(settings)
     }
 
+    /** Утренняя сводка по будильнику: приходит сама, даже когда Rose закрыта. */
+    fun setDigestEnabled(enabled: Boolean) {
+        settings = settings.copy(digestEnabled = enabled)
+        store.save(settings)
+        DigestScheduler.ensureScheduled(getApplication())
+    }
+
+    /** Память сама: тихо вытаскивает факты из переписки. */
+    fun setAutoMemory(enabled: Boolean) {
+        settings = settings.copy(autoMemory = enabled)
+        store.save(settings)
+    }
+
     fun downloadPiperVoice() {
         if (voiceProgress != null) return
         voiceError = null
@@ -496,6 +513,53 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun clearMemory() {
         memory.clear()
         memoryRevision++
+    }
+
+    // ---------- Копилка заметок ----------
+
+    fun notes(): List<Note> =
+        runCatching { NoteStore(getApplication()).all() }.getOrDefault(emptyList())
+
+    fun openNotes(): List<Note> = notes().filter { !it.done }
+
+    private fun findNote(notes: List<Note>, query: String): Note? =
+        notes.firstOrNull { looselyMatches(it.text, query) }
+
+    /** Мягкое совпадение: «работу» находит «работает», «сантехнику» находит «сантехник». */
+    private fun looselyMatches(text: String, query: String): Boolean {
+        val t = text.lowercase(Locale.ROOT).replace('ё', 'е')
+        val q = query.lowercase(Locale.ROOT).replace('ё', 'е').trim()
+        if (q.isBlank()) return false
+        if (t.contains(q) || q.contains(t)) return true
+        return q.split(Regex("[^а-яa-z0-9]+"))
+            .filter { it.length >= 4 }
+            .any { word -> t.contains(word.take(4)) }
+    }
+
+    fun addNote(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        NoteStore(getApplication()).insert(clean)
+        noteRevision++
+    }
+
+    fun toggleNote(note: Note) {
+        NoteStore(getApplication()).setDone(note.id, !note.done)
+        noteRevision++
+    }
+
+    fun deleteNote(id: Long) {
+        NoteStore(getApplication()).delete(id)
+        noteRevision++
+    }
+
+    fun clearNotes() {
+        NoteStore(getApplication()).deleteAll()
+        noteRevision++
+    }
+
+    fun refreshReminders() {
+        reminderRevision++
     }
 
     // ---------- Сценарии и тихий обход ----------
@@ -983,6 +1047,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
 
+        // «Забудь про работу на кворке» — убирает один факт памяти.
+        Regex("^забудь\\s+(?:про|об|о)\\s+(.+)$").find(cleanBody)?.let { match ->
+            val query = match.groupValues[1].trim()
+            val found = memory.facts().firstOrNull { looselyMatches(it, query) }
+            if (found == null) {
+                answer("Про «$query» в памяти ничего нет.")
+            } else {
+                memory.removeFact(found)
+                memoryRevision++
+                answer("Забыла: $found.")
+            }
+            return true
+        }
+
         // «Запомни: тикток это MargyT» — свой синоним приложения.
         ALIAS_ADD.find(raw.trim())?.let { match ->
             val alias = match.groupValues[1].trim()
@@ -1025,6 +1103,68 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 return true
             }
+        }
+
+        // ---------- Копилка заметок ----------
+        NoteCommands.parse(raw)?.let { command ->
+            val noteStore = NoteStore(getApplication())
+            when (command) {
+                is NoteCommand.Add -> {
+                    noteStore.insert(command.text)
+                    noteRevision++
+                    answer("Записала: ${command.text}.")
+                }
+
+                NoteCommand.ListAll -> {
+                    val list = noteStore.all()
+                    if (list.isEmpty()) {
+                        answer("Заметок пока нет. Скажи «запиши: …».")
+                    } else {
+                        val lines = buildList {
+                            list.filter { !it.done }.forEach { add("• ${it.text}") }
+                            list.filter { it.done }.take(6).forEach { add("✓ ${it.text}") }
+                        }
+                        answer("Заметки:\n" + lines.take(12).joinToString("\n"))
+                    }
+                }
+
+                is NoteCommand.Done -> {
+                    val found = findNote(noteStore.all(), command.query)
+                    when {
+                        found == null -> answer("Не нашла заметку про «${command.query}».")
+                        found.done -> answer("Уже вычеркнуто: ${found.text}.")
+                        else -> {
+                            noteStore.setDone(found.id, true)
+                            noteRevision++
+                            answer("Вычеркнула: ${found.text}.")
+                        }
+                    }
+                }
+
+                is NoteCommand.Delete -> {
+                    val found = findNote(noteStore.all(), command.query)
+                    if (found == null) {
+                        answer("Не нашла заметку про «${command.query}».")
+                    } else {
+                        noteStore.delete(found.id)
+                        noteRevision++
+                        answer("Убрала: ${found.text}.")
+                    }
+                }
+
+                NoteCommand.ClearDone -> {
+                    noteStore.deleteDone()
+                    noteRevision++
+                    answer("Выполненные заметки убрала.")
+                }
+
+                NoteCommand.ClearAll -> {
+                    noteStore.deleteAll()
+                    noteRevision++
+                    answer("Заметки очистила.")
+                }
+            }
+            return true
         }
 
         // ---------- Напоминания, будильники и таймеры ----------
@@ -1258,6 +1398,35 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     answer("Собираю партию, вернусь в чат.")
                 } catch (e: Exception) {
                     answer("Не смогла запустить сборку партии: ${e.message ?: "ошибка"}.")
+                }
+                true
+            }
+
+            cmd.contains("второй заход") &&
+                (cmd.contains("включи") || cmd.contains("выключи") || cmd.contains("отключи")) -> {
+                val enable = !cmd.contains("выключи") && !cmd.contains("отключи")
+                updateSettings { it.copy(followUpAuto = enable) }
+                FollowUpScheduler.ensureScheduled(getApplication())
+                answer(
+                    if (enable) {
+                        "Второй заход включён: в 18:30 соберу черновики в «Ждут решения»."
+                    } else {
+                        "Второй заход выключила. Список молчунов остаётся в «Отчётах»."
+                    },
+                )
+                true
+            }
+
+            cmd.contains("собери второй заход") || cmd.contains("сделай второй заход") -> {
+                try {
+                    ContextCompat.startForegroundService(
+                        getApplication(),
+                        Intent(getApplication(), FollowUpService::class.java)
+                            .putExtra("manual", true),
+                    )
+                    answer("Собираю второй заход, вернусь в чат.")
+                } catch (e: Exception) {
+                    answer("Не смогла запустить второй заход: ${e.message ?: "ошибка"}.")
                 }
                 true
             }
@@ -2411,6 +2580,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             appendMessage(userRow)
+            val runMemory = bumpMemoryCounter()
             try {
                 val reply = withContext(Dispatchers.IO) {
                     val block = memory.promptBlock()
@@ -2429,11 +2599,52 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 appendMessage(roseRow)
                 speak(clean)
+                if (runMemory) extractMemory()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 banner = e.message ?: "Не получилось получить ответ."
                 status = RoseStatus.IDLE
+            }
+        }
+    }
+
+    /**
+     * Считает сообщения человека и решает, пора ли тихо обновить память.
+     * Считаем только живую переписку, а не команды: они не про человека.
+     */
+    private fun bumpMemoryCounter(): Boolean {
+        if (!settings.autoMemory || !settings.isConfigured) return false
+        val prefs = getApplication<Application>()
+            .getSharedPreferences(MEMORY_PREFS, Application.MODE_PRIVATE)
+        val next = prefs.getInt(KEY_MEMORY_COUNT, 0) + 1
+        if (next < MEMORY_EVERY) {
+            prefs.edit().putInt(KEY_MEMORY_COUNT, next).apply()
+            return false
+        }
+        prefs.edit().putInt(KEY_MEMORY_COUNT, 0).apply()
+        return true
+    }
+
+    /** Тихая добыча фактов: не тормозит ответ и не мешает озвучке. */
+    private fun extractMemory() {
+        viewModelScope.launch {
+            try {
+                val known = memory.facts()
+                val facts = MemoryAgent(client).extract(
+                    settings = settings,
+                    conversation = conversation(),
+                    known = known,
+                    sessionId = MEMORY_SESSION,
+                )
+                if (facts.isNotEmpty()) {
+                    facts.forEach { memory.addFact(it) }
+                    memoryRevision++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CrashLog.write("memory", "auto failed: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
@@ -2554,7 +2765,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
-        const val KEY_DIGEST_DAY = "digest_day"
+        const val MEMORY_PREFS = "rose_memory_auto"
+        const val KEY_MEMORY_COUNT = "user_count"
+        const val MEMORY_EVERY = 8
+        const val MEMORY_SESSION = "ses_rose_memory"
         const val IMAGE_DIR = "chat_images"
         const val LEGACY_MMS_DIR = "voice-mms"
 

@@ -6,9 +6,12 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.automation.BatchPlanner
+import com.rose.assistant.automation.FollowUpScheduler
+import com.rose.assistant.automation.FollowUpService
 import com.rose.assistant.data.PhoneUtils
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
@@ -71,6 +74,20 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
     var journal by mutableStateOf<List<JournalRow>>(emptyList())
         private set
 
+    /** День, за который собран последний снимок: партия «на сегодня» или вчерашняя. */
+    var today by mutableStateOf("")
+        private set
+
+    /** Вечерний второй заход включён. */
+    var followUpAuto by mutableStateOf(store.load().followUpAuto)
+        private set
+
+    val batchIsToday: Boolean
+        get() = batch?.day == today
+
+    val batchSent: Int
+        get() = items.count { it.status == "sent" }
+
     var banner by mutableStateOf<String?>(null)
         private set
 
@@ -90,6 +107,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         val batch: Batch?,
         val items: List<BatchItem>,
         val journal: List<JournalRow>,
+        val today: String,
     )
 
     /** Всё чтение из базы уходит на IO: на главном потоке остаются только снимки состояния. */
@@ -104,6 +122,7 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
                 batch = batch,
                 items = batch?.let { repo.batchItems(it.id) } ?: emptyList(),
                 journal = repo.outboundToday(),
+                today = repo.todayKey(),
             )
         }
         leads = snapshot.leads
@@ -113,6 +132,8 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
         batch = snapshot.batch
         items = snapshot.items
         journal = snapshot.journal
+        today = snapshot.today
+        followUpAuto = store.load().followUpAuto
     }
 
     fun setFilter(status: String?) {
@@ -361,7 +382,11 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissApproval(approval: Approval) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repo.setApprovalStatus(approval.id, "skipped") }
+            withContext(Dispatchers.IO) {
+                repo.setApprovalStatus(approval.id, "skipped")
+                // Пропущенный второй заход не должен возвращаться завтра тем же утром.
+                if (approval.reason == "Второй заход") repo.postponeFollowUp(approval.leadId)
+            }
             refresh()
         }
     }
@@ -375,6 +400,31 @@ class SalesViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { repo.markFollowedUp(lead.id) }
             refresh()
             banner = "Второй заход отложен на 3 дня: ${lead.name}."
+        }
+    }
+
+    /** Переключатель в «Отчётах»: вечерние черновики сами или только по кнопке. */
+    fun updateFollowUpAuto(enabled: Boolean) {
+        followUpAuto = enabled
+        store.save(store.load().copy(followUpAuto = enabled))
+        FollowUpScheduler.ensureScheduled(getApplication())
+        banner = if (enabled) {
+            "Второй заход включён: в 18:30 черновики придут в «Ждут решения»."
+        } else {
+            "Второй заход выключен. Список молчунов остался в «Отчётах»."
+        }
+    }
+
+    /** Кнопка «Собрать сейчас»: те же черновики, не дожидаясь 18:30. */
+    fun generateFollowUpsNow() {
+        try {
+            ContextCompat.startForegroundService(
+                getApplication(),
+                Intent(getApplication(), FollowUpService::class.java).putExtra("manual", true),
+            )
+            banner = "Собираю второй заход…"
+        } catch (e: Exception) {
+            banner = "Не получилось запустить: ${e.message ?: "ошибка"}."
         }
     }
 }

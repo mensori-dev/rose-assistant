@@ -71,6 +71,16 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".automation.DigestService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".automation.FollowUpService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".automation.ScenarioService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
@@ -104,6 +114,14 @@
 
         <receiver
             android:name=".automation.BatchAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".automation.DigestAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".automation.FollowUpAlarmReceiver"
             android:exported="false" />
 
         <receiver

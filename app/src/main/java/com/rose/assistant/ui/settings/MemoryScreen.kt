@@ -34,6 +34,19 @@ fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
         )
         val facts = remember(vm.memoryRevision) { vm.memoryFacts() }
+        SwitchLine(
+            label = "Запоминать самой",
+            checked = vm.settings.autoMemory,
+            onChange = vm::setAutoMemory,
+        )
+        Text(
+            text = "Раз в несколько сообщений Rose тихо вытаскивает из разговора " +
+                "устойчивые факты о тебе: имя, семья, работа, привычки, планы. " +
+                "Пароли, коды и ключи она не запоминает.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+        )
         facts.forEach { fact ->
             Row(
                 modifier = Modifier.fillMaxWidth(),

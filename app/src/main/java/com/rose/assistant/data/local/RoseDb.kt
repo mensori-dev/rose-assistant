@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 5) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -76,6 +76,22 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 5) {
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_reminders_at ON reminders(at)")
+    }
+
+    /** Копилка дел: «запиши: позвонить сантехнику». Не память-факты. */
+    private fun createNotesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                done_at INTEGER
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_done ON notes(done)")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -159,6 +175,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 5) {
         createChatTable(db)
         createWatchTables(db)
         createRemindersTable(db)
+        createNotesTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -173,6 +190,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 5) {
             createWatchTables(db)
         }
         if (oldVersion < 5) createRemindersTable(db)
+        if (oldVersion < 6) createNotesTable(db)
     }
 
     /** ALTER без падения, если колонка уже есть (свежая установка). */

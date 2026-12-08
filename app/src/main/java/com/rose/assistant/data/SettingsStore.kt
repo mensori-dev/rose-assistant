@@ -16,6 +16,12 @@ data class RoseSettings(
     val voiceMode: String = VOICE_SYSTEM,
     val readIncoming: Boolean = false,
     val readDigest: Boolean = false,
+    /** Присылать утреннюю сводку сама, по будильнику в 9:00. */
+    val digestEnabled: Boolean = true,
+    /** Память сама: тихо вытаскивать факты из переписки. */
+    val autoMemory: Boolean = true,
+    /** Вечером собирать черновики второго захода в «Ждут решения». */
+    val followUpAuto: Boolean = true,
     /** Проговаривать напоминания голосом в момент срабатывания. */
     val readReminders: Boolean = true,
     val wakeEnabled: Boolean = false,
@@ -138,6 +144,9 @@ class SettingsStore(context: Context) {
             voiceMode = voiceMode,
             readIncoming = prefs.getBoolean(KEY_READ_INCOMING, false),
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
+            digestEnabled = prefs.getBoolean(KEY_DIGEST_ENABLED, true),
+            autoMemory = prefs.getBoolean(KEY_AUTO_MEMORY, true),
+            followUpAuto = prefs.getBoolean(KEY_FOLLOW_UP_AUTO, true),
             readReminders = prefs.getBoolean(KEY_READ_REMINDERS, true),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
             islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
@@ -221,6 +230,9 @@ class SettingsStore(context: Context) {
             .putString(KEY_VOICE_MODE, settings.voiceMode)
             .putBoolean(KEY_READ_INCOMING, settings.readIncoming)
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
+            .putBoolean(KEY_DIGEST_ENABLED, settings.digestEnabled)
+            .putBoolean(KEY_AUTO_MEMORY, settings.autoMemory)
+            .putBoolean(KEY_FOLLOW_UP_AUTO, settings.followUpAuto)
             .putBoolean(KEY_READ_REMINDERS, settings.readReminders)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
             .putBoolean(KEY_ISLAND, settings.islandEnabled)
@@ -257,6 +269,9 @@ class SettingsStore(context: Context) {
         const val KEY_VOICE_MODE = "voice_mode"
         const val KEY_READ_INCOMING = "read_incoming"
         const val KEY_READ_DIGEST = "read_digest"
+        const val KEY_DIGEST_ENABLED = "digest_enabled"
+        const val KEY_AUTO_MEMORY = "auto_memory"
+        const val KEY_FOLLOW_UP_AUTO = "follow_up_auto"
         const val KEY_READ_REMINDERS = "read_reminders"
         const val KEY_WAKE = "wake_enabled"
         const val KEY_ISLAND = "island_enabled"

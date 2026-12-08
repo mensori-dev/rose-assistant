@@ -74,6 +74,8 @@ class BootReceiver : BroadcastReceiver() {
                 BatchScheduler.ensureScheduled(context)
                 ScenarioScheduler.ensureScheduled(context)
                 ReminderScheduler.ensureScheduled(context)
+                DigestScheduler.ensureScheduled(context)
+                FollowUpScheduler.ensureScheduled(context)
                 WakeWordService.startIfEnabled(context)
                 IslandService.startIfEnabled(context)
             }

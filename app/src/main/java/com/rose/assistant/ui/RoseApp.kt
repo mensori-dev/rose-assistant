@@ -30,13 +30,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
-import com.rose.assistant.data.local.SalesCounts
 import com.rose.assistant.ui.settings.ScenariosScreen
 import com.rose.assistant.ui.settings.SettingsHubScreen
 import com.rose.assistant.ui.settings.SettingsSection
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
-private enum class WorkSection { HUB, LEADS, BATCH, REPORTS }
+private enum class WorkSection { HUB, LEADS, BATCH, REPORTS, NOTES }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,6 +61,7 @@ fun RoseApp(
     // Фоновые записи (партии, входящие) подтягиваем при каждом возврате в приложение.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.reloadChat()
+        vm.refreshReminders()
         sales.refreshAll()
     }
 
@@ -158,10 +158,14 @@ fun RoseApp(
 
                     RoseTab.WORK -> WorkTab(
                         section = workSection,
-                        counts = sales.counts,
+                        vm = vm,
                         sales = sales,
                         onSection = { workSection = it },
                         onBack = { tab = RoseTab.CHAT },
+                        onOpenReminders = {
+                            moreEntry = SettingsSection.REMINDERS
+                            tab = RoseTab.MORE
+                        },
                     )
 
                     RoseTab.SCENARIOS -> ScenariosScreen(
@@ -191,10 +195,11 @@ fun RoseApp(
 @Composable
 private fun WorkTab(
     section: WorkSection,
-    counts: SalesCounts,
+    vm: RoseViewModel,
     sales: SalesViewModel,
     onSection: (WorkSection) -> Unit,
     onBack: () -> Unit,
+    onOpenReminders: () -> Unit,
 ) {
     AnimatedContent(
         targetState = section,
@@ -214,11 +219,14 @@ private fun WorkTab(
         modifier = Modifier.fillMaxSize(),
     ) { current ->
         when (current) {
-            WorkSection.HUB -> WorkScreen(
-                counts = counts,
+            WorkSection.HUB -> TodayScreen(
+                vm = vm,
+                sales = sales,
                 onOpenLeads = { onSection(WorkSection.LEADS) },
                 onOpenBatch = { onSection(WorkSection.BATCH) },
                 onOpenReports = { onSection(WorkSection.REPORTS) },
+                onOpenNotes = { onSection(WorkSection.NOTES) },
+                onOpenReminders = onOpenReminders,
                 onBack = onBack,
             )
 
@@ -234,6 +242,11 @@ private fun WorkTab(
 
             WorkSection.REPORTS -> ReportsScreen(
                 vm = sales,
+                onBack = { onSection(WorkSection.HUB) },
+            )
+
+            WorkSection.NOTES -> NotesScreen(
+                vm = vm,
                 onBack = { onSection(WorkSection.HUB) },
             )
         }

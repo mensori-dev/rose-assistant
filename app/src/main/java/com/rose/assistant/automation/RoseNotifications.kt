@@ -21,6 +21,10 @@ object RoseNotifications {
     const val ID_BATCH_EMPTY = 42
     const val ID_BATCH_FAILED = 43
     const val ID_WATCH = 44
+    const val ID_DIGEST = 45
+    const val ID_DIGEST_PROGRESS = 46
+    const val ID_FOLLOWUP_DRAFT = 47
+    const val ID_FOLLOWUP_PROGRESS = 48
     const val ID_REMINDER_BASE = 500
 
     fun ensureChannel(context: Context) {

@@ -515,6 +515,14 @@ class SalesRepository(context: Context) {
         db.writableDatabase.update("leads", values, "id = ?", arrayOf(leadId.toString()))
     }
 
+    /** Отложить второй заход, не выдавая его за отправленное сообщение. */
+    fun postponeFollowUp(leadId: Long, now: Long = System.currentTimeMillis()) {
+        val values = ContentValues().apply {
+            put("next_follow_up_at", now + FOLLOW_UP_MS)
+        }
+        db.writableDatabase.update("leads", values, "id = ?", arrayOf(leadId.toString()))
+    }
+
     // ---------- Утверждения ----------
 
     fun addApproval(leadId: Long, draft: String, reason: String): Long {
@@ -526,6 +534,16 @@ class SalesRepository(context: Context) {
             put("status", "pending")
         }
         return db.writableDatabase.insert("approvals", null, values)
+    }
+
+    /** Есть ли по лиду уже черновик, который ждёт решения: второй раз не плодим. */
+    fun hasPendingApproval(leadId: Long): Boolean {
+        db.readableDatabase.rawQuery(
+            "SELECT 1 FROM approvals WHERE lead_id = ? AND status = 'pending' LIMIT 1",
+            arrayOf(leadId.toString()),
+        ).use { cursor ->
+            return cursor.moveToNext()
+        }
     }
 
     fun pendingApprovals(): List<Approval> {

@@ -326,6 +326,18 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             checked = settings.readDigest,
             onChange = vm::setReadDigest,
         )
+        SwitchLine(
+            label = "Присылать утреннюю сводку",
+            checked = settings.digestEnabled,
+            onChange = vm::setDigestEnabled,
+        )
+        Text(
+            text = "Сводка приходит сама в 9:00: партия, кому пора, напоминания " +
+                "и заметки. Даже когда Rose закрыта.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp),
+        )
 
         Button(
             onClick = {
