@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
+import com.rose.assistant.ui.settings.SettingsHubScreen
 
 enum class RoseScreen {
     CHAT,
@@ -134,7 +135,7 @@ fun RoseApp(
                 onBack = { screen = RoseScreen.WORK },
             )
 
-            RoseScreen.SETTINGS -> SettingsScreen(
+            RoseScreen.SETTINGS -> SettingsHubScreen(
                 vm = vm,
                 onBack = {
                     vm.closeSettings()
