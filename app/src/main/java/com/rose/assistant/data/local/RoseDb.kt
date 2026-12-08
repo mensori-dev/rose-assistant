@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 4) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 5) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -58,6 +58,24 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 4) {
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_posted ON inbox_events(posted_at)")
+    }
+
+    /** Напоминания и будильники: одна таблица на всё, что говорит само. */
+    private fun createRemindersTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                repeat_rule TEXT NOT NULL DEFAULT 'none',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                fired_at INTEGER,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reminders_at ON reminders(at)")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -140,6 +158,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 4) {
 
         createChatTable(db)
         createWatchTables(db)
+        createRemindersTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -153,6 +172,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 4) {
             addColumnIfMissing(db, "chat_messages", "payload", "TEXT")
             createWatchTables(db)
         }
+        if (oldVersion < 5) createRemindersTable(db)
     }
 
     /** ALTER без падения, если колонка уже есть (свежая установка). */

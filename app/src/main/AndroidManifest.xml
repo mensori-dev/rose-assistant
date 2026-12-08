@@ -23,6 +23,12 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.vkontakte.android" />
@@ -102,6 +108,10 @@
 
         <receiver
             android:name=".automation.ScenarioAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".automation.ReminderAlarmReceiver"
             android:exported="false" />
 
         <provider
