@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.agent.CodeAgent
+import com.rose.assistant.agent.IntentRouter
 import com.rose.assistant.agent.RoseAgent
+import com.rose.assistant.agent.RoseIntent
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.api.GitHubClient
@@ -696,6 +698,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         partial = ""
         // Если приложено фото, команды вроде «собери партию» не перехватываем.
         if (image == null && handleCommand(clean)) return
+        // Живая просьба: «напиши маме, что опаздываю». Роутер решает, действие
+        // это или разговор, и при любом сбое возвращает нас в обычный чат.
+        if (image == null && settings.isConfigured && settings.smartCommands &&
+            IntentRouter.looksLikeAction(clean)
+        ) {
+            routeIntent(clean)
+            return
+        }
         sendToRose(clean, image)
     }
 
@@ -734,6 +744,96 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         status = RoseStatus.LISTENING
         offlineActive = settings.offlineAsr && VoiceFiles.asrInstalled(getApplication())
         if (offlineActive) offline().start() else speech.start()
+    }
+
+    /**
+     * Живая фраза до действия. Роутер только предлагает: «chat» и любой сбой
+     * уходят в обычный разговор, а исполнение идёт через те же глаза, руки и
+     * подтверждения, что и короткие команды.
+     */
+    private fun routeIntent(raw: String) {
+        replyJob?.cancel()
+        replyJob = viewModelScope.launch {
+            banner = "Понимаю просьбу…"
+            val intent = runCatching { IntentRouter(client).decide(settings, raw) }
+                .getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    CrashLog.write("router", "сбой: ${error.message ?: error.javaClass.simpleName}")
+                    null
+                }
+            banner = null
+            // Дальше исполнение заводит свои job'ы. Себя не отменяем: иначе
+            // runPhoneAgent и глаза дёрнут cancel() по этому же job.
+            replyJob = null
+            CrashLog.write(
+                "router",
+                "${intent?.action ?: IntentRouter.CHAT}: app=${intent?.app.orEmpty()} " +
+                    "text=${intent?.text.orEmpty()} count=${intent?.count ?: 0}",
+            )
+            if (intent == null) sendToRose(raw) else runIntent(raw, intent)
+        }
+    }
+
+    /** Исполнители те же, что у коротких команд: без второй системы правил. */
+    private fun runIntent(raw: String, intent: RoseIntent) {
+        val app = intent.app.trim()
+        when (intent.action) {
+            IntentRouter.OPEN -> {
+                if (app.isBlank()) {
+                    sendToRose(raw)
+                    return
+                }
+                eyesAction(raw) { openAndMaybeRead(app, false) }
+            }
+
+            IntentRouter.READ -> eyesAction(raw) {
+                if (app.isBlank()) readScreenAnswer() else openAndMaybeRead(app, true)
+            }
+
+            IntentRouter.NOTIFICATIONS -> eyesAction(raw) {
+                notificationsAnswer(RoseApp.byAlias(app))
+            }
+
+            IntentRouter.TAP -> {
+                val target = intent.text.trim()
+                if (target.isBlank()) {
+                    sendToRose(raw)
+                    return
+                }
+                if (DangerousActions.isDangerous(target)) {
+                    askConfirm(
+                        raw,
+                        { RoseEyes.tap(target) },
+                        "Нажать «$target»? Скажи «да» или «нет».",
+                    )
+                } else {
+                    eyesAction(raw) { RoseEyes.tap(target) }
+                }
+            }
+
+            IntentRouter.TYPE -> {
+                val text = intent.text.trim()
+                if (text.isBlank()) {
+                    sendToRose(raw)
+                    return
+                }
+                eyesAction(raw) { RoseEyes.type(text) }
+            }
+
+            IntentRouter.SEND -> askConfirm(
+                raw,
+                { RoseEyes.send() },
+                "Отправить? Скажи «да» или «нет».",
+            )
+
+            IntentRouter.SCROLL -> eyesAction(raw) {
+                scrollNarrated(down = !intent.up, count = intent.count)
+            }
+
+            IntentRouter.AGENT -> runPhoneAgent(raw, intent.text.trim().ifBlank { raw })
+
+            else -> sendToRose(raw)
+        }
     }
 
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
@@ -1664,12 +1764,39 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
             banner = null
             val clean = stripMarkdown(text)
+            // Агент остановился перед «Отправить» и спрашивает подтверждения.
+            // Запоминаем это, чтобы «да» действительно отправило, а не ушло в чат.
+            val askingSend = wantsSendConfirmation(clean)
+            if (askingSend) {
+                pendingSend = { RoseEyes.send() }
+                pendingSendAt = System.currentTimeMillis()
+                pendingSendPackage = null
+                viewModelScope.launch { pendingSendPackage = RoseEyes.currentPackage() }
+            }
+            val shown = if (askingSend && !clean.contains("скажи", ignoreCase = true)) {
+                "$clean Скажи «да» или «нет»."
+            } else {
+                clean
+            }
             val roseRow = withContext(Dispatchers.IO) {
-                chat.insert(fromUser = false, text = clean)
+                chat.insert(fromUser = false, text = shown)
             }
             appendMessage(roseRow)
-            speak(clean)
+            speak(shown)
         }
+    }
+
+    /**
+     * Агент дошёл до кнопки отправки и просит подтверждения. Только в этом
+     * случае «да» отправляет: на оплату и удаление мы его так не подписываем.
+     */
+    private fun wantsSendConfirmation(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        if (!lower.contains("отправ")) return false
+        return lower.contains("подтверд") ||
+            lower.contains("нажать") ||
+            lower.contains("нажми") ||
+            lower.trimEnd().endsWith("?")
     }
 
     /** «Стоп» работает всегда, даже когда Rose думает или уже лезет в экран. */
