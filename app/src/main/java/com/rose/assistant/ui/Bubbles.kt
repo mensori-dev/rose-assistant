@@ -142,7 +142,7 @@ fun MessageBubble(
                             text = message.text,
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (fromUser) {
-                                Color(0xFFFFEDF1)
+                                Color(0xFFFFF1F3)
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },

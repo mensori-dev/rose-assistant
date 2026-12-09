@@ -162,6 +162,21 @@ fun MainScreen(
             .fillMaxSize()
             .background(RoseBackgroundBrush),
     ) {
+        // Мягкое рубиновое свечение сверху, когда Rose слушает или отвечает:
+        // экран и островок читаются как одно живое существо.
+        if (status != RoseStatus.IDLE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(RoseBlood.copy(alpha = 0.12f), Color.Transparent),
+                        ),
+                    )
+                    .align(Alignment.TopCenter),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -290,7 +305,7 @@ private fun Header(
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF1E0E13))
+                .background(Color(0xFF141418))
                 .border(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
@@ -568,7 +583,7 @@ private fun ListeningPanel(
                     Icon(
                         imageVector = Icons.Filled.Stop,
                         contentDescription = "Остановить и оставить текст",
-                        tint = Color(0xFFFFEDF1),
+                        tint = Color(0xFFFFF1F3),
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -636,7 +651,7 @@ private fun MicButton(status: RoseStatus, level: Float, onClick: () -> Unit) {
     val gradient = if (listening) {
         Brush.linearGradient(listOf(RoseBloodSoft, RoseBlood))
     } else {
-        Brush.linearGradient(listOf(Color(0xFF3A1B22), Color(0xFF2A1218)))
+        Brush.linearGradient(listOf(Color(0xFF23232B), Color(0xFF17171D)))
     }
     val borderAlpha = if (listening) 0.35f + 0.5f * power else 0f
 
@@ -661,7 +676,7 @@ private fun MicButton(status: RoseStatus, level: Float, onClick: () -> Unit) {
         Icon(
             imageVector = if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
             contentDescription = if (listening) "Остановить и отправить" else "Говорить",
-            tint = if (listening) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (listening) Color(0xFFFFF1F3) else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
     }
@@ -683,7 +698,7 @@ private fun LevelBars(level: Float) {
             val phase = sin(clock * 6.28f + index * 2.1f) * 0.5f + 0.5f
             val height = (0.22f + 0.55f * power * phase + 0.12f * power) * size.height
             drawRoundRect(
-                color = Color(0xFFFF5C74).copy(alpha = 0.45f + 0.5f * power),
+                color = Color(0xFFFFA8B8).copy(alpha = 0.45f + 0.5f * power),
                 topLeft = Offset(index * barWidth * 2f + barWidth * 0.35f, size.height - height),
                 size = Size(barWidth * 0.9f, height),
                 cornerRadius = CornerRadius(barWidth * 0.45f),
@@ -729,7 +744,7 @@ private fun SendButton(canSend: Boolean, onClick: () -> Unit) {
         Icon(
             imageVector = Icons.Filled.ArrowUpward,
             contentDescription = "Отправить",
-            tint = if (canSend) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            tint = if (canSend) Color(0xFFFFF1F3) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier.size(24.dp),
         )
     }

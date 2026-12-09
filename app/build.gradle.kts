@@ -14,11 +14,18 @@ android {
         applicationId = "com.rose.assistant"
         minSdk = 30
         targetSdk = 36
-        versionCode = 32
-        versionName = "0.15.2"
+        versionCode = 33
+        versionName = "0.16.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            // По умолчанию в APK только arm64: так он и уходит в релиз.
+            // Для теста на x86_64-эмуляторе: -ProseAbi=x86_64.
+            val override = (project.findProperty("roseAbi") as String?)?.trim().orEmpty()
+            if (override.isNotEmpty()) {
+                abiFilters += override.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            } else {
+                abiFilters += listOf("arm64-v8a")
+            }
         }
     }
 

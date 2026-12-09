@@ -373,7 +373,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             Text(
                 text = "Сохранено.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE86A8A),
+                color = Color(0xFFE94560),
                 modifier = Modifier.padding(top = 8.dp),
             )
         }

@@ -66,11 +66,11 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
         )
 
         Text(
-            text = "Пилюля с лицом Rose поверх любых приложений: статус, её ответ и " +
-                "поле команды. Во время задачи «сделай на телефоне …» снизу " +
-                "появляется полоска «шаг N из M» и кнопка стоп. Тап по островку " +
-                "раскрывает ввод и микрофон, команда уходит в тот же чат, " +
-                "приложение открывать не надо.",
+            text = "Пилюля с лицом Rose поверх любых приложений. Она сама садится " +
+                "на системный вырез фронтальной камеры и накрывает его чёрным: " +
+                "как Dynamic Island. Тап по камере раскрывает мини-чат с вводом, " +
+                "микрофоном и историей; касания мимо пилюли проходят в приложение " +
+                "под ней. Во время задачи снизу бежит полоска «шаг N из M» и кнопка стоп.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
@@ -163,8 +163,10 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
             },
         )
         Text(
-            text = "Пилюля живёт на дырке камеры, как Dynamic Island: просыпается из " +
-                "неё и прячется обратно. Ниже три подкрутки, если села не идеально.",
+            text = "Пилюля смотрит в системный вырез камеры (DisplayCutout) и накрывает " +
+                "его с запасом 2–3 dp. Вокруг выреза есть невидимый хитбокс: тап " +
+                "рядом с камерой тоже раскрывает островок. Ниже три тонкие подкрутки, " +
+                "если на твоём экране села не идеально.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             modifier = Modifier.padding(start = 8.dp, top = 2.dp),

@@ -2,7 +2,8 @@ package com.rose.assistant.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -118,13 +119,20 @@ fun RoseApp(
                 targetState = tab,
                 transitionSpec = {
                     val forward = targetState.ordinal > initialState.ordinal
-                    val enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { full ->
-                            if (forward) full / 8 else -full / 8
+                    val enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                        slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) { full ->
+                            if (forward) full / 10 else -full / 10
                         }
-                    val exit = fadeOut(tween(160)) +
-                        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { full ->
-                            if (forward) -full / 8 else full / 8
+                    val exit = fadeOut(tween(140)) +
+                        slideOutHorizontally(
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        ) { full ->
+                            if (forward) -full / 10 else full / 10
                         }
                     enter togetherWith exit
                 },
@@ -209,13 +217,20 @@ private fun WorkTab(
         targetState = section,
         transitionSpec = {
             val forward = targetState.ordinal > initialState.ordinal
-            val enter = fadeIn(tween(280, easing = FastOutSlowInEasing)) +
-                slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { full ->
-                    if (forward) full / 5 else -full / 5
+            val enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                slideInHorizontally(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) { full ->
+                    if (forward) full / 6 else -full / 6
                 }
-            val exit = fadeOut(tween(180)) +
-                slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { full ->
-                    if (forward) -full / 5 else full / 5
+            val exit = fadeOut(tween(140)) +
+                slideOutHorizontally(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                ) { full ->
+                    if (forward) -full / 6 else full / 6
                 }
             enter togetherWith exit
         },

@@ -82,7 +82,7 @@ fun RoseBloom(status: RoseStatus, level: Float = 0f, modifier: Modifier = Modifi
 
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFD01F3C).copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(Color(0xFFE94560).copy(alpha = 0.22f), Color.Transparent),
                 center = center,
                 radius = radius,
             ),
@@ -94,18 +94,18 @@ fun RoseBloom(status: RoseStatus, level: Float = 0f, modifier: Modifier = Modifi
             // Громкость голоса подмешивается в волну: тихо — спокойно, громко — ярче.
             val loud = 0.35f + 0.65f * power
             drawCircle(
-                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.38f * loud),
+                color = Color(0xFFFFA8B8).copy(alpha = (1f - ripple) * 0.38f * loud),
                 radius = radius * (0.42f + 0.58f * ripple * loud),
                 center = center,
             )
             drawCircle(
-                color = Color(0xFFFF5C74).copy(alpha = (1f - ripple) * 0.16f * loud),
+                color = Color(0xFFFFA8B8).copy(alpha = (1f - ripple) * 0.16f * loud),
                 radius = radius * (0.28f + 0.42f * ripple * loud),
                 center = center,
             )
             // Тёплое свечение вокруг розы от живого голоса.
             drawCircle(
-                color = Color(0xFFFF8A9E).copy(alpha = 0.16f * power),
+                color = Color(0xFFFFB9C6).copy(alpha = 0.16f * power),
                 radius = radius * 0.98f,
                 center = center,
             )
@@ -130,8 +130,8 @@ fun RoseBloom(status: RoseStatus, level: Float = 0f, modifier: Modifier = Modifi
                     drawPath(path, brush = innerBrush, alpha = 0.96f)
                 }
             }
-            drawCircle(color = Color(0xFFE01F3F), radius = radius * 0.16f, center = center)
-            drawCircle(color = Color(0xFFFFC2C9), radius = radius * 0.08f, center = center)
+            drawCircle(color = Color(0xFFE94560), radius = radius * 0.16f, center = center)
+            drawCircle(color = Color(0xFFFFE3E8), radius = radius * 0.08f, center = center)
         }
     }
 }
@@ -149,12 +149,12 @@ private class RoseCache {
         outerPaths = petalPaths(center, radius, 7, 1f)
         innerPaths = petalPaths(center, radius, 5, 0.62f)
         outerBrush = Brush.radialGradient(
-            colors = listOf(Color(0xFFFF6A7E), Color(0xFFB31230)),
+            colors = listOf(Color(0xFFFF8FA0), Color(0xFFB02A40)),
             center = center,
             radius = radius * 1.2f,
         )
         innerBrush = Brush.radialGradient(
-            colors = listOf(Color(0xFFFF4E66), Color(0xFF7E0C1E)),
+            colors = listOf(Color(0xFFE94560), Color(0xFF8C1F31)),
             center = center,
             radius = radius * 0.62f * 1.2f,
         )

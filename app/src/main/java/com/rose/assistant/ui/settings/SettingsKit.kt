@@ -157,7 +157,7 @@ fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
                 .clip(CircleShape)
                 .border(
                     width = 1.5.dp,
-                    color = if (selected) Color(0xFFE86A8A) else MaterialTheme.colorScheme.outline,
+                    color = if (selected) Color(0xFFE94560) else MaterialTheme.colorScheme.outline,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -167,7 +167,7 @@ fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
                     modifier = Modifier
                         .size(9.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE86A8A)),
+                        .background(Color(0xFFE94560)),
                 )
             }
         }
@@ -219,7 +219,7 @@ fun ModelPickerRow(current: String, onClick: () -> Unit) {
             Text(
                 text = "Выбрать",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE86A8A),
+                color = Color(0xFFE94560),
             )
         }
     }
@@ -240,7 +240,7 @@ fun ModelOptionRow(option: ModelOption, selected: Boolean, onSelect: () -> Unit)
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
-                    tint = Color(0xFFE86A8A),
+                    tint = Color(0xFFE94560),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -270,12 +270,12 @@ fun ModelOptionRow(option: ModelOption, selected: Boolean, onSelect: () -> Unit)
 fun VisionBadge(text: String) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = Color(0xFFE86A8A).copy(alpha = 0.14f),
+        color = Color(0xFFE94560).copy(alpha = 0.14f),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFE86A8A),
+            color = Color(0xFFE94560),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
