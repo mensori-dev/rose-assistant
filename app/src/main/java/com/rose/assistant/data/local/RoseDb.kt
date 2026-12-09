@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 8) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -16,7 +16,8 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
                 image TEXT,
                 kind TEXT,
                 payload TEXT,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                reaction TEXT
             )
             """.trimIndent(),
         )
@@ -92,6 +93,19 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_done ON notes(done)")
+    }
+
+    /** Дневник: короткий итог дня, чтобы Rose помнила, что было вчера. */
+    private fun createEpisodesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS episodes (
+                day TEXT PRIMARY KEY,
+                summary TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -176,6 +190,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
         createWatchTables(db)
         createRemindersTable(db)
         createNotesTable(db)
+        createEpisodesTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -191,6 +206,8 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 6) {
         }
         if (oldVersion < 5) createRemindersTable(db)
         if (oldVersion < 6) createNotesTable(db)
+        if (oldVersion < 7) createEpisodesTable(db)
+        if (oldVersion < 8) addColumnIfMissing(db, "chat_messages", "reaction", "TEXT")
     }
 
     /** ALTER без падения, если колонка уже есть (свежая установка). */

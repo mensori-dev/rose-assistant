@@ -1143,15 +1143,7 @@ class IslandService : Service() {
         else -> emotionOf(state.lastReply.orEmpty())
     }
 
-    private fun emotionOf(text: String): AvatarEmotion {
-        val value = text.lowercase(Locale.ROOT)
-        return when {
-            HAPPY.any { value.contains(it) } -> AvatarEmotion.HAPPY
-            SAD.any { value.contains(it) } -> AvatarEmotion.SAD
-            ANGRY.any { value.contains(it) } -> AvatarEmotion.ANGRY
-            else -> AvatarEmotion.NEUTRAL
-        }
-    }
+    private fun emotionOf(text: String): AvatarEmotion = RoseFace.emotionOf(text)
 
     /**
      * Не перерисовываем историю целиком: доклеиваем только новые строки
@@ -1552,10 +1544,6 @@ class IslandService : Service() {
         private const val BARS = 4
 
         @Volatile private var running = false
-
-        private val HAPPY = listOf("рад", "смеш", "класс", "супер", "ура", "люблю", "хорошо")
-        private val SAD = listOf("груст", "жаль", "плохо", "не получилось", "ошиб", "не нашла")
-        private val ANGRY = listOf("бесит", "злюсь", "ненавиж", "достал", "надоел")
 
         fun startIfEnabled(context: Context) {
             val settings = SettingsStore(context).load()

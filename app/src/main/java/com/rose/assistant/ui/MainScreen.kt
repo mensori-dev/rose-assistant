@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.UiMessage
@@ -114,6 +115,7 @@ fun MainScreen(
     onStopListening: () -> Unit,
     onStopAndSend: () -> Unit,
     onSendDraft: () -> Unit,
+    onReact: (Long, String?) -> Unit,
     onAttachImage: (Uri) -> Unit,
     onClearImage: () -> Unit,
     model: String,
@@ -171,6 +173,7 @@ fun MainScreen(
                 status = status,
                 level = level,
                 model = model,
+                lastReply = messages.lastOrNull { !it.fromUser }?.text.orEmpty(),
                 onOpenModel = onOpenModel,
             )
 
@@ -237,6 +240,7 @@ fun MainScreen(
                                     stiffness = Spring.StiffnessMediumLow,
                                 ),
                             ),
+                            onReact = onReact,
                         )
                     }
                     if (showTyping) {
@@ -273,6 +277,7 @@ private fun Header(
     status: RoseStatus,
     level: Float,
     model: String,
+    lastReply: String,
     onOpenModel: () -> Unit,
 ) {
     Row(
@@ -293,7 +298,21 @@ private fun Header(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            RoseBloom(status = status, level = level, modifier = Modifier.fillMaxSize())
+            AndroidView(
+                factory = { ctx -> AvatarView(ctx) },
+                update = { view ->
+                    view.setState(
+                        headerEmotion(status, lastReply),
+                        if (status == RoseStatus.LISTENING || status == RoseStatus.SPEAKING) {
+                            level
+                        } else {
+                            0f
+                        },
+                        animate = true,
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         Spacer(Modifier.width(12.dp))
@@ -750,4 +769,11 @@ private fun statusLabel(status: RoseStatus): String = when (status) {
     RoseStatus.LISTENING -> "слушаю…"
     RoseStatus.THINKING -> "думаю…"
     RoseStatus.SPEAKING -> "говорю…"
+}
+
+private fun headerEmotion(status: RoseStatus, lastReply: String): AvatarEmotion = when (status) {
+    RoseStatus.IDLE -> RoseFace.emotionOf(lastReply)
+    RoseStatus.LISTENING -> AvatarEmotion.LISTENING
+    RoseStatus.THINKING -> AvatarEmotion.THINKING
+    RoseStatus.SPEAKING -> AvatarEmotion.TALKING
 }

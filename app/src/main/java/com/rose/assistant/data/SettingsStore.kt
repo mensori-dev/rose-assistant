@@ -25,6 +25,15 @@ data class RoseSettings(
     val digestEnabled: Boolean = true,
     /** Память сама: тихо вытаскивать факты из переписки. */
     val autoMemory: Boolean = true,
+    /** Знать расписание ЧКТ и говорить о парах. */
+    val scheduleEnabled: Boolean = false,
+    val scheduleGroup: String = "",
+    /** Сжимать расписание в утреннюю и вечернюю строчку. */
+    val scheduleTalk: Boolean = true,
+    /** Короткие «слушаю», «секунду» перед ответом модели. */
+    val voiceGestures: Boolean = true,
+    /** Утреннее приветствие, вечерний вопрос и реакция на тишину. */
+    val ritualsEnabled: Boolean = true,
     /** Вечером собирать черновики второго захода в «Ждут решения». */
     val followUpAuto: Boolean = true,
     /** Проговаривать напоминания голосом в момент срабатывания. */
@@ -119,6 +128,8 @@ const val ROSE_CAPABILITIES: String =
         "18:30 …», «разбуди в 7:00», «таймер на 10 минут». Свои названия: " +
         "«запомни: тикток это MargyT». Если человек просит сделать " +
         "что-то из этого, не говори, что не умеешь или не видишь приложения. " +
+        "Расписание ЧКТ тоже разбирает приложение: «что сегодня», «что завтра», " +
+        "«когда первая пара». " +
         "Подскажи команду, например: «Скажи „открой тикток“, и я открою». Не " +
         "выдумывай, что уже сделала: пока экран не прочитан по команде, ты его " +
         "не видишь."
@@ -163,6 +174,11 @@ class SettingsStore(private val context: Context) {
             readDigest = prefs.getBoolean(KEY_READ_DIGEST, false),
             digestEnabled = prefs.getBoolean(KEY_DIGEST_ENABLED, true),
             autoMemory = prefs.getBoolean(KEY_AUTO_MEMORY, true),
+            scheduleEnabled = prefs.getBoolean(KEY_SCHEDULE_ENABLED, false),
+            scheduleGroup = prefs.getString(KEY_SCHEDULE_GROUP, "") ?: "",
+            scheduleTalk = prefs.getBoolean(KEY_SCHEDULE_TALK, true),
+            voiceGestures = prefs.getBoolean(KEY_VOICE_GESTURES, true),
+            ritualsEnabled = prefs.getBoolean(KEY_RITUALS, true),
             followUpAuto = prefs.getBoolean(KEY_FOLLOW_UP_AUTO, true),
             readReminders = prefs.getBoolean(KEY_READ_REMINDERS, true),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
@@ -253,6 +269,11 @@ class SettingsStore(private val context: Context) {
             .putBoolean(KEY_READ_DIGEST, settings.readDigest)
             .putBoolean(KEY_DIGEST_ENABLED, settings.digestEnabled)
             .putBoolean(KEY_AUTO_MEMORY, settings.autoMemory)
+            .putBoolean(KEY_SCHEDULE_ENABLED, settings.scheduleEnabled)
+            .putString(KEY_SCHEDULE_GROUP, settings.scheduleGroup)
+            .putBoolean(KEY_SCHEDULE_TALK, settings.scheduleTalk)
+            .putBoolean(KEY_VOICE_GESTURES, settings.voiceGestures)
+            .putBoolean(KEY_RITUALS, settings.ritualsEnabled)
             .putBoolean(KEY_FOLLOW_UP_AUTO, settings.followUpAuto)
             .putBoolean(KEY_READ_REMINDERS, settings.readReminders)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
@@ -317,6 +338,11 @@ class SettingsStore(private val context: Context) {
         const val KEY_READ_DIGEST = "read_digest"
         const val KEY_DIGEST_ENABLED = "digest_enabled"
         const val KEY_AUTO_MEMORY = "auto_memory"
+        const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+        const val KEY_SCHEDULE_GROUP = "schedule_group"
+        const val KEY_SCHEDULE_TALK = "schedule_talk"
+        const val KEY_VOICE_GESTURES = "voice_gestures"
+        const val KEY_RITUALS = "rituals_enabled"
         const val KEY_FOLLOW_UP_AUTO = "follow_up_auto"
         const val KEY_READ_REMINDERS = "read_reminders"
         const val KEY_WAKE = "wake_enabled"

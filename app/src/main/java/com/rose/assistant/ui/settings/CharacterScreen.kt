@@ -40,6 +40,19 @@ fun CharacterScreen(vm: RoseViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
         )
 
+        SwitchLine(
+            label = "Утреннее приветствие и вечерний вопрос",
+            checked = settings.ritualsEnabled,
+            onChange = vm::setRitualsEnabled,
+        )
+        Text(
+            text = "Она сама здоровается в чате, спрашивает, как прошёл день, " +
+                "и замечает, если ты пропал на несколько дней. Без уведомлений.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 8.dp),
+        )
+
         OutlinedTextField(
             value = personality,
             onValueChange = {

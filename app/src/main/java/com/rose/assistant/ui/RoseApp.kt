@@ -148,6 +148,7 @@ fun RoseApp(
                         onStopListening = vm::stopListening,
                         onStopAndSend = vm::stopListeningAndSend,
                         onSendDraft = vm::sendDraft,
+                        onReact = vm::setReaction,
                         onAttachImage = vm::attachImage,
                         onClearImage = vm::clearImage,
                         model = vm.settings.model,

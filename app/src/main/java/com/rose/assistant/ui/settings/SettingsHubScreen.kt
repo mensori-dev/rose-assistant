@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Favorite
@@ -71,6 +72,7 @@ enum class SettingsSection {
     WAKE,
     LIVE,
     MEMORY,
+    SCHEDULE,
     REMINDERS,
     SCENARIOS,
     EYES,
@@ -113,6 +115,7 @@ fun SettingsHubScreen(
             SettingsSection.WAKE -> WakeScreen(vm, onBack = toHub)
             SettingsSection.LIVE -> LiveModeScreen(vm, onBack = toHub)
             SettingsSection.MEMORY -> MemoryScreen(vm, onBack = toHub)
+            SettingsSection.SCHEDULE -> ScheduleScreen(vm, onBack = toHub)
             SettingsSection.REMINDERS -> RemindersScreen(vm, onBack = toHub)
             SettingsSection.SCENARIOS -> ScenariosScreen(vm, onBack = toHub)
             SettingsSection.EYES -> EyesScreen(vm, onBack = toHub)
@@ -137,6 +140,7 @@ private val HUB_ENTRIES = listOf(
     HubEntry("Слово «Роуз»", "зов с любого экрана", Icons.Filled.GraphicEq, SettingsSection.WAKE),
     HubEntry("Живой режим", "комментарии шагов", Icons.Filled.Bolt, SettingsSection.LIVE),
     HubEntry("Память", "факты между сессиями", Icons.Filled.Memory, SettingsSection.MEMORY),
+    HubEntry("Расписание", "пары ЧКТ и группа", Icons.Filled.CalendarMonth, SettingsSection.SCHEDULE),
     HubEntry("Напоминания", "будильники и таймеры", Icons.Filled.Notifications, SettingsSection.REMINDERS),
     HubEntry("Сценарии", "деловой обход", Icons.Filled.Autorenew, SettingsSection.SCENARIOS),
     HubEntry("Экран и руки", "доступность", Icons.Filled.Visibility, SettingsSection.EYES),

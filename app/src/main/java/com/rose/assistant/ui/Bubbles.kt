@@ -8,8 +8,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +30,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +51,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
+fun MessageBubble(
+    message: UiMessage,
+    modifier: Modifier = Modifier,
+    onReact: (Long, String?) -> Unit = { _, _ -> },
+) {
     if (message.kind == "note") {
         Text(
             text = message.text,
@@ -65,6 +75,7 @@ fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
         return
     }
     val fromUser = message.fromUser
+    var pickerOpen by remember(message.id) { mutableStateOf(false) }
     val shape = RoundedCornerShape(
         topStart = 22.dp,
         topEnd = 22.dp,
@@ -76,52 +87,109 @@ fun MessageBubble(message: UiMessage, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
     ) {
-        val gradient = if (fromUser) {
-            Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
-        } else {
-            null
-        }
+        Column(horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
+            if (pickerOpen) {
+                ReactionPicker { emoji ->
+                    pickerOpen = false
+                    onReact(message.id, emoji)
+                }
+                Spacer(Modifier.height(4.dp))
+            }
 
-        val backgroundModifier = if (gradient != null) {
-            Modifier.background(gradient)
-        } else {
-            Modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), shape)
-        }
+            val gradient = if (fromUser) {
+                Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
+            } else {
+                null
+            }
+            val backgroundModifier = if (gradient != null) {
+                Modifier.background(gradient)
+            } else {
+                Modifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), shape)
+            }
 
-        Box(
-            modifier = Modifier
-                .widthIn(max = 330.dp)
-                .clip(shape)
-                .then(backgroundModifier)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-        ) {
-            Column {
-                message.image?.let { path ->
-                    val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Фото",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .widthIn(max = 240.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                        )
-                        if (message.text.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 330.dp)
+                    .clip(shape)
+                    .then(backgroundModifier)
+                    .combinedClickable(
+                        onClick = { pickerOpen = false },
+                        onLongClick = { pickerOpen = !pickerOpen },
+                    )
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                Column {
+                    message.image?.let { path ->
+                        val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "Фото",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .widthIn(max = 240.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
+                            if (message.text.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     }
-                }
-                if (message.text.isNotBlank()) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (fromUser) Color(0xFFFFEDF1) else MaterialTheme.colorScheme.onSurface,
-                    )
+                    if (message.text.isNotBlank()) {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (fromUser) {
+                                Color(0xFFFFEDF1)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
                 }
             }
+
+            message.reaction?.let { reaction ->
+                Text(
+                    text = reaction,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .padding(top = 3.dp, start = if (fromUser) 0.dp else 6.dp, end = if (fromUser) 6.dp else 0.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { onReact(message.id, null) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionPicker(onPick: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                RoundedCornerShape(16.dp),
+            )
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf("❤️", "🔥", "😏", "🌹", "😢").forEach { emoji ->
+            Text(
+                text = emoji,
+                fontSize = 20.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onPick(emoji) }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+            )
         }
     }
 }

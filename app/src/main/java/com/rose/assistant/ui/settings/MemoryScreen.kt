@@ -1,5 +1,6 @@
 package com.rose.assistant.ui.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -95,6 +96,44 @@ fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
         }
         if (facts.isNotEmpty()) {
             TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
+        }
+
+        SectionTitle("Дневник")
+        Text(
+            text = "Короткие итоги прошлых дней. По ним Rose вспоминает, что вы " +
+                "обсуждали вчера, и не путает это с сегодняшним.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+        )
+        val episodes = remember(vm.episodeRevision) { vm.episodes() }
+        episodes.take(10).forEach { episode ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                Text(
+                    text = com.rose.assistant.data.memory.MemoryContext.dayLabel(episode.day),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = com.rose.assistant.ui.theme.RoseBlood,
+                )
+                Text(
+                    text = episode.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        if (episodes.isEmpty()) {
+            Text(
+                text = "Пока пусто. Дневник соберётся после первого дня переписки.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+        } else {
+            TextButton(onClick = vm::clearEpisodes) { Text("Очистить дневник") }
         }
 
         Spacer(Modifier.height(32.dp))

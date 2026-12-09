@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rose.assistant.agent.CodeAgent
+import com.rose.assistant.agent.EpisodeAgent
+import com.rose.assistant.agent.EpisodeBuilder
 import com.rose.assistant.agent.IntentRouter
 import com.rose.assistant.agent.MemoryAgent
 import com.rose.assistant.agent.RoseAgent
@@ -41,6 +43,7 @@ import com.rose.assistant.automation.ScenarioRunner
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.DEFAULT_PERSONALITY
+import com.rose.assistant.data.DailyGate
 import com.rose.assistant.data.KNOWLEDGE_PATH
 import com.rose.assistant.data.MemoryStore
 import com.rose.assistant.data.RoseSettings
@@ -48,6 +51,10 @@ import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.data.memory.Episode
+import com.rose.assistant.data.memory.EpisodeStore
+import com.rose.assistant.data.memory.GreetingBuilder
+import com.rose.assistant.data.memory.MemoryContext
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.data.reminders.TimeParser
@@ -56,7 +63,12 @@ import com.rose.assistant.data.notes.NoteCommand
 import com.rose.assistant.data.notes.NoteCommands
 import com.rose.assistant.data.notes.NoteStore
 import com.rose.assistant.inbox.RoseNotificationListener
+import com.rose.assistant.schedule.ScheduleClient
+import com.rose.assistant.schedule.ScheduleSnapshot
+import com.rose.assistant.schedule.ScheduleText
+import com.rose.assistant.schedule.SchoolSchedule
 import com.rose.assistant.ui.IslandService
+import com.rose.assistant.ui.RoseWidget
 import com.rose.assistant.vision.ScreenNarrator
 import com.rose.assistant.voice.OfflineSpeech
 import com.rose.assistant.voice.PiperEngine
@@ -75,6 +87,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Calendar
 import java.util.Locale
 
@@ -89,6 +103,10 @@ data class UiMessage(
     /** "report" рисуется карточкой обхода. */
     val kind: String? = null,
     val payload: String? = null,
+    /** Время сообщения: по нему видно, что было вчера, а что сейчас. */
+    val createdAt: Long = 0L,
+    /** Эмодзи-реакция, которую поставил человек. */
+    val reaction: String? = null,
 )
 
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
@@ -98,13 +116,29 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val client = ChatClient()
     private val github = GitHubClient()
     private val chat = ChatRepository(app)
+    private val scheduleClient = ScheduleClient(app)
+    private val episodeStore = EpisodeStore(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
 
     var settings by mutableStateOf(store.load())
         private set
 
+    /** Последний снимок расписания ЧКТ: для настроек и ответов. */
+    var scheduleSnapshot by mutableStateOf<ScheduleSnapshot?>(null)
+        private set
+
+    var scheduleLoading by mutableStateOf(false)
+        private set
+
+    var scheduleError by mutableStateOf<String?>(null)
+        private set
+
     /** Растёт при изменении памяти, чтобы настройки перерисовались. */
     var memoryRevision by mutableStateOf(0)
+        private set
+
+    /** Растёт, когда появился или очищен дневник. */
+    var episodeRevision by mutableStateOf(0)
         private set
 
     /** Растёт при правках сценариев, чтобы раздел настроек перерисовался. */
@@ -281,6 +315,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     init {
         cleanupRemovedVoice()
         loadHistory()
+        if (settings.scheduleEnabled) refreshSchedule(force = false)
     }
 
     /** MMS убрали: вычищаем его сотню мегабайт у тех, кто успел скачать. */
@@ -311,12 +346,23 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             messages = loaded.map {
-                UiMessage(it.id, it.fromUser, it.text, imagePath(it.image), it.kind, it.payload)
+                UiMessage(
+                    it.id,
+                    it.fromUser,
+                    it.text,
+                    imagePath(it.image),
+                    it.kind,
+                    it.payload,
+                    it.createdAt,
+                    it.reaction,
+                )
             }
             val digest = digestText
             if (digest != null && settings.readDigest) {
                 speak(digest)
             }
+            maybePostDailyBrief()
+            buildEpisodes()
         }
     }
 
@@ -325,7 +371,26 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { chat.load() }
             messages = loaded.map {
-                UiMessage(it.id, it.fromUser, it.text, imagePath(it.image), it.kind, it.payload)
+                UiMessage(
+                    it.id,
+                    it.fromUser,
+                    it.text,
+                    imagePath(it.image),
+                    it.kind,
+                    it.payload,
+                    it.createdAt,
+                    it.reaction,
+                )
+            }
+        }
+    }
+
+    /** Поставить или убрать эмодзи-реакцию на сообщение. */
+    fun setReaction(id: Long, reaction: String?) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { chat.setReaction(id, reaction) }
+            messages = messages.map {
+                if (it.id == id) it.copy(reaction = reaction) else it
             }
         }
     }
@@ -535,6 +600,308 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSettings(transform: (RoseSettings) -> RoseSettings) {
         settings = transform(settings)
         store.save(settings)
+    }
+
+    // ---------- Расписание ЧКТ ----------
+
+    fun refreshSchedule(force: Boolean = true) {
+        if (scheduleLoading) return
+        scheduleLoading = true
+        scheduleError = null
+        viewModelScope.launch {
+            val snapshot = runCatching { scheduleClient.load(force) }.getOrNull()
+            scheduleSnapshot = snapshot
+            scheduleLoading = false
+            if (snapshot == null) {
+                scheduleError = "Не получилось скачать расписание. Проверь интернет."
+            } else if (snapshot.stale) {
+                scheduleError = "Сеть не ответила, показываю сохранённую копию."
+            }
+        }
+    }
+
+    fun setScheduleEnabled(enabled: Boolean) {
+        updateSettings { it.copy(scheduleEnabled = enabled) }
+        if (enabled) refreshSchedule(force = false)
+    }
+
+    fun setScheduleGroup(group: String) {
+        updateSettings { it.copy(scheduleGroup = group.trim()) }
+    }
+
+    fun setScheduleTalk(enabled: Boolean) {
+        updateSettings { it.copy(scheduleTalk = enabled) }
+    }
+
+    fun setRitualsEnabled(enabled: Boolean) {
+        updateSettings { it.copy(ritualsEnabled = enabled) }
+    }
+
+    fun setVoiceGestures(enabled: Boolean) {
+        updateSettings { it.copy(voiceGestures = enabled) }
+    }
+
+    fun scheduleGroups(): List<String> = scheduleSnapshot?.schedule?.groups().orEmpty()
+
+    fun scheduleTodayLine(): String? {
+        val snapshot = scheduleSnapshot ?: return null
+        val group = settings.scheduleGroup.trim()
+        if (group.isBlank()) return null
+        return ScheduleText.morning(snapshot.schedule, group, LocalDate.now())
+    }
+
+    fun scheduleTomorrowLine(): String? {
+        val snapshot = scheduleSnapshot ?: return null
+        val group = settings.scheduleGroup.trim()
+        if (group.isBlank()) return null
+        return ScheduleText.tomorrowLine(snapshot.schedule, group)
+    }
+
+    private fun isScheduleQuestion(body: String): Boolean {
+        val text = body.lowercase(Locale.ROOT)
+        if (text.contains("расписание") || text.contains("занятия")) return true
+        val pairs = text.contains("пара") || text.contains("пары") || text.contains("пару")
+        if (!pairs) return false
+        return listOf(
+            "сегодня", "завтра", "сейчас", "первая", "первую", "когда",
+            "сколько", "какие", "есть ли", "во сколько",
+        ).any { text.contains(it) }
+    }
+
+    private fun moodGuess(): String {
+        val text = messages.asReversed()
+            .filter { it.fromUser }
+            .take(6)
+            .joinToString(" ") { it.text.lowercase(Locale.ROOT) }
+        val guess = when {
+            listOf("бесит", "злюсь", "ненавиж", "достал", "надоел").any {
+                text.contains(it)
+            } -> "злишься или накопилось"
+
+            listOf("устал", "не выспал", "вымотал", "спать", "тяжело").any {
+                text.contains(it)
+            } -> "устал и держишься на характере"
+
+            listOf("груст", "жаль", "обидно", "плохо").any {
+                text.contains(it)
+            } -> "немного грустно, но ты не хочешь это показывать"
+
+            listOf("рад", "класс", "супер", "хорошо", "ура", "люблю").any {
+                text.contains(it)
+            } -> "довольный, и это видно"
+
+            else -> {
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if (hour >= 22 || hour < 6) {
+                    "ты уже на пределе, но ещё держишься"
+                } else {
+                    "спокойный рабочий режим, без резких перепадов"
+                }
+            }
+        }
+        return "Моя догадка: $guess. Если мимо, скажи, и я запомню."
+    }
+
+    private suspend fun scheduleAnswer(body: String): String {
+        if (!settings.scheduleEnabled) {
+            return "Расписание выключено. Включи его в настройках, раздел «Расписание»."
+        }
+        val group = settings.scheduleGroup.trim()
+        if (group.isBlank()) {
+            return "Сначала выбери группу в настройках, раздел «Расписание»."
+        }
+        val snapshot = scheduleClient.load(force = false)
+            ?: return "Не получилось скачать расписание. Проверь интернет."
+        scheduleSnapshot = snapshot
+        val stale = if (snapshot.stale) " Показываю сохранённую копию." else ""
+        val schedule = snapshot.schedule
+        val today = LocalDate.now()
+        val text = body.lowercase(Locale.ROOT).replace('ё', 'е')
+        val answer = when {
+            text.contains("завтра") -> ScheduleText.fullDay(
+                schedule,
+                group,
+                today.plusDays(1),
+                "Завтра",
+            ) ?: "На завтра расписания пока нет."
+
+            text.contains("первая") || text.contains("первую") ||
+                text.contains("во сколько") -> ScheduleText.first(
+                schedule,
+                group,
+                today,
+                "Сегодня",
+            )
+
+            text.contains("сейчас") -> ScheduleText.now(schedule, group, LocalTime.now())
+
+            text.contains("сколько") -> {
+                val day = schedule.day(today)
+                val lessons = day?.lessons(group).orEmpty()
+                if (day == null) {
+                    "На сегодня расписания нет."
+                } else if (lessons.isEmpty()) {
+                    "Сегодня пар нет."
+                } else {
+                    ScheduleText.count(lessons.size) + ", первая в " +
+                        ScheduleText.start(lessons.first()) + "."
+                }
+            }
+
+            else -> ScheduleText.fullDay(schedule, group, today, "Сегодня")
+                ?: "На сегодня расписания нет."
+        }
+        return answer + stale
+    }
+
+    private fun maybePostDailyBrief() {
+        val app = getApplication<Application>()
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour < 6) return
+        val evening = hour >= 20
+        val todayStart = LocalDate.now()
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        // Сводка уже начинается с «Доброе утро»: второе приветствие не нужно.
+        val greeted = !evening && messages.lastOrNull()?.let {
+            it.createdAt >= todayStart && it.text.startsWith("Добр")
+        } == true
+        val wantsGreeting = settings.ritualsEnabled && !greeted
+        val wantsSchedule = settings.scheduleEnabled &&
+            settings.scheduleGroup.isNotBlank() &&
+            settings.scheduleTalk
+        if (!wantsGreeting && !wantsSchedule) return
+        if (DailyGate.wasSentToday(app, evening)) return
+
+        viewModelScope.launch {
+            val lastUserAt = messages.lastOrNull { it.fromUser }?.createdAt
+            val gap = MemoryContext.gapDays(System.currentTimeMillis(), lastUserAt)
+            val episode = if (!evening) {
+                withContext(Dispatchers.IO) { episodeStore.recent(1).firstOrNull() }
+            } else {
+                null
+            }
+            val scheduleLine = if (wantsSchedule) {
+                runCatching { scheduleClient.load(force = false) }.getOrNull()?.let { snapshot ->
+                    scheduleSnapshot = snapshot
+                    if (evening) {
+                        ScheduleText.tomorrowLine(snapshot.schedule, settings.scheduleGroup)
+                    } else {
+                        ScheduleText.morning(
+                            snapshot.schedule,
+                            settings.scheduleGroup,
+                            LocalDate.now(),
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+
+            val text = if (evening) {
+                buildString {
+                    if (wantsGreeting) append("Как прошёл день?")
+                    scheduleLine?.let {
+                        if (isNotEmpty()) append(' ')
+                        append(it)
+                    }
+                }
+            } else {
+                buildString {
+                    if (wantsGreeting) {
+                        append(GreetingBuilder.hello(hour))
+                        if (gap != null && gap >= 2) {
+                            GreetingBuilder.silence(gap)?.let {
+                                append(' ')
+                                append(it)
+                            }
+                        }
+                        episode?.let {
+                            append(" Вчера: ")
+                            append(it.summary.take(220))
+                        }
+                    }
+                    scheduleLine?.let {
+                        if (isNotEmpty()) append(' ')
+                        append(it)
+                    }
+                }
+            }
+            if (text.isBlank()) return@launch
+
+            val row = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = text) }
+            appendMessage(row)
+            DailyGate.markSent(app, evening)
+        }
+    }
+
+    /** Догоняет дневник: раскладывает переписку по дням и сжимает пропущенные. */
+    private fun buildEpisodes() {
+        if (!settings.autoMemory) return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val from = LocalDate.now().minusDays(7)
+                .atStartOfDay(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            val rows = withContext(Dispatchers.IO) { chat.loadSince(from) }
+            val byDay = EpisodeBuilder.group(rows)
+            val agent = EpisodeAgent(client)
+            val added = withContext(Dispatchers.IO) {
+                var any = false
+                var built = 0
+                for ((day, messages) in byDay) {
+                    if (built >= 3) break
+                    if (day >= LocalDate.now().toString()) continue
+                    if (episodeStore.has(day)) continue
+                    val summary = runCatching {
+                        agent.summarize(settings, day, messages, EPISODE_SESSION)
+                    }.getOrNull()
+                    if (!summary.isNullOrBlank()) {
+                        episodeStore.save(day, summary)
+                        any = true
+                    }
+                    built++
+                }
+                any
+            }
+            if (added) episodeRevision++
+        }
+    }
+
+    fun episodes(): List<Episode> = runCatching { episodeStore.all(30) }.getOrDefault(emptyList())
+
+    fun clearEpisodes() {
+        episodeStore.clear()
+        episodeRevision++
+    }
+
+    /** Всё, что Rose должна помнить в этом ответе, одним блоком. */
+    private fun contextBlock(): String {
+        val app = getApplication<Application>()
+        val parts = ArrayList<String>()
+        parts += MemoryContext.clock(
+            System.currentTimeMillis(),
+            messages.lastOrNull { it.fromUser }?.createdAt,
+        )
+        memory.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
+        MemoryContext.episodes(episodeStore.recent(3)).takeIf { it.isNotBlank() }?.let {
+            parts += it
+        }
+        val reminders = runCatching {
+            ReminderStore(app).upcoming().take(3)
+        }.getOrDefault(emptyList())
+        MemoryContext.reminders(reminders).takeIf { it.isNotBlank() }?.let { parts += it }
+        val notes = runCatching {
+            NoteStore(app).open().take(3)
+        }.getOrDefault(emptyList())
+        MemoryContext.notes(notes).takeIf { it.isNotBlank() }?.let { parts += it }
+        if (parts.size > 1) {
+            parts += "Это фон о хозяине и прошлых днях. Используй, если уместно, " +
+                "и не пересказывай без вопроса."
+        }
+        return parts.joinToString("\n\n")
     }
 
     fun memoryFacts(): List<String> = memory.facts()
@@ -1116,8 +1483,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val cleanBody = body.trim('!', '.', ',', ' ')
         if (cleanBody == "забудь всё" || cleanBody == "очисти память" || cleanBody == "забудь все") {
             memory.clear()
+            episodeStore.clear()
             memoryRevision++
-            answer("Память очистила.")
+            episodeRevision++
+            answer("Память и дневник очистила.")
             return true
         }
         if (cmd.contains("что ты помнишь") || cmd.contains("что помнишь") ||
@@ -1125,10 +1494,22 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         ) {
             val facts = memory.facts()
             val summary = memory.summary()
+            val episodes = runCatching { episodeStore.recent(3) }.getOrDefault(emptyList())
+            val diary = episodes.joinToString("; ") {
+                "${MemoryContext.dayLabel(it.day)}: ${it.summary}"
+            }
             answer(
                 when {
-                    facts.isEmpty() && summary.isBlank() -> "Пока ничего не запоминала."
+                    facts.isEmpty() && summary.isBlank() && episodes.isEmpty() ->
+                        "Пока ничего не запоминала."
+
+                    facts.isNotEmpty() && episodes.isNotEmpty() ->
+                        "Помню: " + facts.take(12).joinToString("; ") + ". Дневник: $diary."
+
                     facts.isNotEmpty() -> "Помню: " + facts.take(12).joinToString("; ") + "."
+
+                    episodes.isNotEmpty() -> "Дневник: $diary."
+
                     else -> summary
                 },
             )
@@ -1146,6 +1527,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 memoryRevision++
                 answer("Забыла: $found.")
             }
+            return true
+        }
+
+        // Расписание ЧКТ: отвечаем по публичному schedule.json, без модели.
+        if (isScheduleQuestion(cleanBody)) {
+            replyAction(raw) { scheduleAnswer(cleanBody) }
+            return true
+        }
+
+        // Игра-ритуал: «угадай настроение». Догадка, не диагноз.
+        if (cleanBody.contains("угадай настроение") ||
+            cleanBody.contains("какое у меня настроение")
+        ) {
+            answer(moodGuess())
             return true
         }
 
@@ -1894,7 +2289,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             "снимок экрана. Ставлю напоминания («напомни в 18:30 …»), будильники " +
             "(«разбуди в 7:00») и таймеры («таймер на 10 минут»). Ещё собираю партии и " +
             "лиды, правлю код в GitHub и прогоняю обход сообщений по расписанию: скажи " +
-            "«проверяй каждые 30 минут с 9 до 22», а «чек» запустит его сразу."
+            "«проверяй каждые 30 минут с 9 до 22», а «чек» запустит его сразу. " +
+            "Если включишь «Расписание», скажу, что сегодня и завтра и когда первая пара."
 
     private fun stripMarkdown(text: String): String {
         var clean = text
@@ -2687,12 +3083,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             appendMessage(userRow)
+            speakGesture()
             val runMemory = bumpMemoryCounter()
             // Если фото смотрела запасная модель, честно помечаем это в ленте.
             var visionBy: String? = null
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    val block = memory.promptBlock()
+                    val block = contextBlock()
                     val promptSettings = if (block.isBlank()) {
                         settings
                     } else {
@@ -2769,6 +3166,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Короткий живой отклик, пока модель думает. */
+    private fun speakGesture() {
+        if (!settings.voiceGestures) return
+        val phrase = GESTURES[kotlin.random.Random.nextInt(GESTURES.size)]
+        Voice.speak(getApplication(), settings, phrase)
+    }
+
     private fun speak(text: String) {
         narration = ""
         status = RoseStatus.SPEAKING
@@ -2809,16 +3213,29 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 imagePath(row.image),
                 row.kind,
                 row.payload,
+                row.createdAt,
+                row.reaction,
             )
+        runCatching { RoseWidget.refresh(getApplication()) }
     }
 
     private fun conversation(): List<ChatMessage> {
         val recent = messages.takeLast(24)
         val lastImageId = recent.lastOrNull { it.fromUser && !it.image.isNullOrBlank() }?.id
+        val todayStart = LocalDate.now()
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val yesterdayStart = todayStart - 86_400_000L
         return recent.map { message ->
+            val text = when {
+                message.createdAt <= 0L || message.createdAt >= todayStart -> message.text
+                message.createdAt >= yesterdayStart -> "Вчера: ${message.text}"
+                else -> "${MemoryContext.shortDate(message.createdAt)}: ${message.text}"
+            }
             ChatMessage(
                 role = if (message.fromUser) "user" else "assistant",
-                content = message.text,
+                content = text,
                 imageBase64 = if (message.id == lastImageId) imageBase64(message.image) else null,
             )
         }
@@ -2889,6 +3306,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_MEMORY_COUNT = "user_count"
         const val MEMORY_EVERY = 8
         const val MEMORY_SESSION = "ses_rose_memory"
+        const val EPISODE_SESSION = "ses_rose_episode"
+        val GESTURES = listOf("Слушаю.", "Секунду.", "Сейчас.", "Угу.")
         const val IMAGE_DIR = "chat_images"
         const val LEGACY_MMS_DIR = "voice-mms"
 

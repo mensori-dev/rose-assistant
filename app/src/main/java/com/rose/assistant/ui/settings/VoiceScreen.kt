@@ -327,6 +327,18 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             onChange = vm::setReadDigest,
         )
         SwitchLine(
+            label = "Короткие фразы перед ответом",
+            checked = settings.voiceGestures,
+            onChange = vm::setVoiceGestures,
+        )
+        Text(
+            text = "Пока Rose думает, она говорит «слушаю», «секунду» или «сейчас». " +
+                "Это живые короткие фразы, а не пересказ ответа.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+        )
+        SwitchLine(
             label = "Присылать утреннюю сводку",
             checked = settings.digestEnabled,
             onChange = vm::setDigestEnabled,
