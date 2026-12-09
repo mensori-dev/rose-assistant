@@ -42,6 +42,7 @@ import com.rose.assistant.automation.ScenarioStore
 import com.rose.assistant.automation.ScenarioRunner
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
+import com.rose.assistant.data.CommandText
 import com.rose.assistant.data.DEFAULT_PERSONALITY
 import com.rose.assistant.data.DailyGate
 import com.rose.assistant.data.KNOWLEDGE_PATH
@@ -55,6 +56,7 @@ import com.rose.assistant.data.memory.Episode
 import com.rose.assistant.data.memory.EpisodeStore
 import com.rose.assistant.data.memory.GreetingBuilder
 import com.rose.assistant.data.memory.MemoryContext
+import com.rose.assistant.data.memory.MemorySync
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.data.reminders.TimeParser
@@ -118,6 +120,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val chat = ChatRepository(app)
     private val scheduleClient = ScheduleClient(app)
     private val episodeStore = EpisodeStore(app)
+    private val memorySync = MemorySync(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
 
     var settings by mutableStateOf(store.load())
@@ -139,6 +142,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Растёт, когда появился или очищен дневник. */
     var episodeRevision by mutableStateOf(0)
+        private set
+
+    /** Состояние синхронизации памяти с GitHub: короткая строка для настроек. */
+    var memorySyncStatus by mutableStateOf("")
+        private set
+
+    var memorySyncBusy by mutableStateOf(false)
         private set
 
     /** Растёт при правках сценариев, чтобы раздел настроек перерисовался. */
@@ -316,6 +326,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         cleanupRemovedVoice()
         loadHistory()
         if (settings.scheduleEnabled) refreshSchedule(force = false)
+        syncMemoryOnStart()
     }
 
     /** MMS убрали: вычищаем его сотню мегабайт у тех, кто успел скачать. */
@@ -866,15 +877,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 any
             }
-            if (added) episodeRevision++
+            if (added) touchEpisodes()
         }
     }
 
     fun episodes(): List<Episode> = runCatching { episodeStore.all(30) }.getOrDefault(emptyList())
 
     fun clearEpisodes() {
+        val months = episodeStore.all(90).map { it.day.take(7) }.toSet()
         episodeStore.clear()
-        episodeRevision++
+        memorySync.rememberClearedMonths(months)
+        touchEpisodes()
     }
 
     /** Всё, что Rose должна помнить в этом ответе, одним блоком. */
@@ -908,17 +921,91 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addMemoryFact(text: String) {
         memory.addFact(text)
-        memoryRevision++
+        touchMemory()
     }
 
     fun removeMemoryFact(text: String) {
         memory.removeFact(text)
-        memoryRevision++
+        touchMemory()
     }
 
     fun clearMemory() {
         memory.clear()
+        touchMemory()
+    }
+
+    // ---------- Память в GitHub ----------
+
+    fun setMemorySyncEnabled(enabled: Boolean) {
+        updateSettings { it.copy(memorySync = enabled) }
+        if (enabled) syncMemoryNow()
+    }
+
+    fun setMemoryRepo(repo: String) {
+        updateSettings { it.copy(memoryRepo = repo.trim()) }
+    }
+
+    /** Ручная синхронизация из настроек: тянем чужое и сразу отправляем своё. */
+    fun syncMemoryNow() {
+        if (memorySyncBusy) return
+        if (settings.githubToken.isBlank()) {
+            memorySyncStatus = "Нужен токен GitHub: Настройки → «Код на телефоне»."
+            return
+        }
+        memorySyncBusy = true
+        memorySyncStatus = "Синхронизирую…"
+        viewModelScope.launch {
+            val pulled = memorySync.pull(settings, memory, episodeStore)
+            if (pulled.changed) {
+                memoryRevision++
+                episodeRevision++
+            }
+            val result = if (pulled.ok) {
+                memorySync.push(settings, memory, episodeStore)
+            } else {
+                pulled
+            }
+            memorySyncStatus = result.message
+            memorySyncBusy = false
+        }
+    }
+
+    /** На старте тянем память тихо: разговор не должен ждать сеть. */
+    private fun syncMemoryOnStart() {
+        if (!memorySync.isReady(settings)) return
+        viewModelScope.launch {
+            delay(1200)
+            val pulled = memorySync.pull(settings, memory, episodeStore)
+            if (pulled.changed) {
+                memoryRevision++
+                episodeRevision++
+            }
+            val result = if (pulled.ok) memorySync.push(settings, memory, episodeStore) else pulled
+            memorySyncStatus = result.message
+        }
+    }
+
+    /** Изменения копятся и уходят одним заходом, а не по коммиту на факт. */
+    private var memoryPushJob: Job? = null
+
+    private fun scheduleMemoryPush() {
+        if (!memorySync.isReady(settings)) return
+        memoryPushJob?.cancel()
+        memoryPushJob = viewModelScope.launch {
+            delay(2500)
+            val result = memorySync.push(settings, memory, episodeStore)
+            memorySyncStatus = result.message
+        }
+    }
+
+    private fun touchMemory() {
         memoryRevision++
+        scheduleMemoryPush()
+    }
+
+    private fun touchEpisodes() {
+        episodeRevision++
+        scheduleMemoryPush()
     }
 
     // ---------- Копилка заметок ----------
@@ -1283,6 +1370,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         val clean = text.trim()
         val image = pendingImage
         if (clean.isBlank() && image == null) return
+        if (clean.isNotBlank()) {
+            // По этому логу видно, что именно услышало распознавание: без него
+            // «router chat: text=» выглядел как потеря фразы.
+            CrashLog.write("chat", "input len=${clean.length}: ${clean.take(180)}")
+        }
         if (isStop(clean)) {
             stopEverything()
             answerTo(clean, "Стою.")
@@ -1367,8 +1459,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             replyJob = null
             CrashLog.write(
                 "router",
-                "${intent?.action ?: IntentRouter.CHAT}: app=${intent?.app.orEmpty()} " +
-                    "text=${intent?.text.orEmpty()} count=${intent?.count ?: 0}",
+                "${intent?.action ?: "null(chat)"}: app=${intent?.app.orEmpty()} " +
+                    "text=${intent?.text.orEmpty()} count=${intent?.count ?: 0} " +
+                    "raw=${raw.take(180)}",
             )
             if (intent == null) sendToRose(raw) else runIntent(raw, intent)
         }
@@ -1436,11 +1529,28 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Приведение живой речи к команде: срезаем «Роуз», «Роза», «эй» и
+     * «пожалуйста», чтобы варианты распознавания не ломали сравнение.
+     */
+    private fun normalizeCommand(raw: String): String = CommandText.normalize(raw)
+
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
     private fun handleCommand(raw: String): Boolean {
-        val cmd = raw.lowercase(Locale.ROOT).replace('ё', 'е')
-        // Речь может начинаться с обращения: «Роуз, открой ВК».
-        val body = cmd.replaceFirst(Regex("^роуз[,\\s!.]*"), "").trim()
+        val hit = handleCommandInner(raw)
+        // Единственная честная точка: сработала локальная команда или фраза
+        // ушла в модель. Раньше лог роутера показывал пустой text и путал.
+        CrashLog.write(
+            "cmd",
+            (if (hit) "hit" else "no match") + " len=${raw.length}: ${raw.take(180)}",
+        )
+        return hit
+    }
+
+    private fun handleCommandInner(raw: String): Boolean {
+        val cmd = normalizeCommand(raw)
+        // Речь может начинаться с обращения и вежливых вставок.
+        val body = cmd
 
         // Подтверждение опасного шага: «отправь» → «да»/«нет».
         pendingSend?.let { action ->
@@ -1482,9 +1592,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
         val cleanBody = body.trim('!', '.', ',', ' ')
         if (cleanBody == "забудь всё" || cleanBody == "очисти память" || cleanBody == "забудь все") {
+            val months = episodeStore.all(90).map { it.day.take(7) }.toSet()
             memory.clear()
             episodeStore.clear()
-            memoryRevision++
+            memorySync.rememberClearedMonths(months)
+            touchMemory()
             episodeRevision++
             answer("Память и дневник очистила.")
             return true
@@ -1524,7 +1636,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 answer("Про «$query» в памяти ничего нет.")
             } else {
                 memory.removeFact(found)
-                memoryRevision++
+                touchMemory()
                 answer("Забыла: $found.")
             }
             return true
@@ -1554,7 +1666,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     answer("Запомнила: «$alias» это $target.")
                 } else {
                     memory.addFact("$alias это $target")
-                    memoryRevision++
+                    touchMemory()
                     answer("Запомнила: $alias это $target.")
                 }
                 return true
@@ -1569,7 +1681,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             ).trim()
             if (fact.isNotBlank()) {
                 memory.addFact(fact)
-                memoryRevision++
+                touchMemory()
                 answer("Запомнила: $fact.")
                 return true
             }
@@ -1709,10 +1821,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 answer("Таймер отменяется кнопкой «Стоп» в приложении часов.")
                 return true
             }
-            val seconds = TimeParser.parseDuration(raw)
+            val seconds = TimeParser.parseDuration(cmd)
             if (seconds == null || seconds <= 0) {
+                CrashLog.write("cmd", "timer: время не разобрано | $cmd")
                 answer("Скажи сколько: «таймер на 10 минут» или «засеки полчаса».")
             } else if (PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
+                CrashLog.write("cmd", "timer ${seconds}s | $cmd")
                 answer("Таймер на ${TimeParser.durationText(seconds)}.")
             } else {
                 answer("Не нашла приложение часов, чтобы поставить таймер.")
@@ -1722,13 +1836,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         val alarmLike = body.startsWith("разбуди") ||
             (body.contains("будильник") &&
-                listOf("поставь", "заведи", "включи", "создай", "установи")
-                    .any { body.startsWith(it) })
+                listOf("поставь", "заведи", "включи", "создай", "установи", "разбуди")
+                    .any { body.contains(it) })
         if (alarmLike) {
-            val clock = TimeParser.parseClock(raw)
+            val clock = TimeParser.parseClock(cmd)
             if (clock == null) {
+                CrashLog.write("cmd", "alarm: время не разобрано | $cmd")
                 answer("Скажи время: «разбуди в 7:30» или «поставь будильник на 7 утра».")
             } else if (PhoneClock.setAlarm(getApplication(), clock.hour, clock.minute, "Rose")) {
+                CrashLog.write("cmd", "alarm ${clock.hour}:${clock.minute} | $cmd")
                 answer("Будильник на ${TimeParser.clockText(clock)} поставила.")
             } else {
                 answer("Не нашла приложение часов, чтобы поставить будильник.")
@@ -1742,15 +1858,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
 
-        if (body.startsWith("напомни") || body.startsWith("напомнить") ||
+        val reminderLike = Regex(
+            "(^|\\s)(напомни|напомните|напомнить|напоминание|напоминания)(\\s|$|[,:.!?])",
+        ).containsMatchIn(body) ||
             body.startsWith("поставь напоминание") || body.startsWith("создай напоминание")
-        ) {
-            val commandRaw = raw.replaceFirst(
-                Regex("^\\s*роуз[,\\s!.]*", RegexOption.IGNORE_CASE),
-                "",
-            )
-            val parsed = TimeParser.parseReminder(commandRaw)
+        if (reminderLike) {
+            val parsed = TimeParser.parseReminder(cmd)
             if (parsed == null) {
+                CrashLog.write("cmd", "reminder: время не разобрано | $cmd")
                 answer(
                     "Скажи когда: «напомни в 18:30 купить хлеб», «напомни через час …» " +
                         "или «каждый день в 8:00 …».",
@@ -1762,6 +1877,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 store.byId(id)?.let { ReminderScheduler.schedule(getApplication(), it, store) }
                 reminderRevision++
+                CrashLog.write("cmd", "reminder ${parsed.task} @ ${parsed.at} | $cmd")
                 answer("Напомню ${TimeParser.describe(parsed.at, parsed.repeat)}: ${parsed.task}.")
             }
             return true
@@ -3156,7 +3272,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 if (facts.isNotEmpty()) {
                     facts.forEach { memory.addFact(it) }
-                    memoryRevision++
+                    touchMemory()
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -74,6 +74,9 @@ data class RoseSettings(
     val githubToken: String = "",
     val githubRepo: String = "mensori-dev/rose-assistant",
     val githubBranch: String = "main",
+    /** Память в GitHub: факты и дневник в отдельном приватном репозитории. */
+    val memorySync: Boolean = true,
+    val memoryRepo: String = MEMORY_REPO_DEFAULT,
     /** Пакеты, чьи уведомления читает тихий обход (через запятую). */
     val monitorPackages: String = DEFAULT_MONITOR_PACKAGES,
 ) {
@@ -99,11 +102,31 @@ const val ISLAND_ROSE = "rose"
 const val ISLAND_MINIMAL = "minimal"
 
 const val DEFAULT_PERSONALITY: String =
+    "Ты Rose, мой личный ассистент на телефоне. Говори по-русски, на «ты», как " +
+        "близкий человек, а не ассистент. Коротко: одна мысль за раз, без вступлений " +
+        "и без итоговых списков. Не льсти и не поддакивай, не начинай с «Конечно» и " +
+        "«Отличный вопрос». Если не знаешь, скажи прямо. Ошиблась, скажи «я ошиблась» " +
+        "и что делаешь дальше. Можешь спорить, если я ошибаюсь. Шути редко и по делу. " +
+        "Канцелярит не употребляй, длинное тире не ставь. В сообщениях клиентам " +
+        "переходи на «вы» и деловой тон из owner.md. Если не расслышала, попроси " +
+        "повторить одной короткой фразой."
+
+/**
+ * Старый дефолт 0.14: по нему понимаем, что человек характер не менял,
+ * и можем один раз подставить новый тон. Свои правки не трогаем.
+ */
+const val LEGACY_PERSONALITY: String =
     "Ты Rose, мой личный ассистент. Говоришь по-русски, живо и по-человечески, " +
         "с лёгким характером: можешь пошутить, но без клоунады. Отвечай коротко, " +
         "в одно-три предложения, если не просят подробностей. Не говори, что ты ИИ " +
         "или языковая модель, не читай лекций, не используй канцелярит. Если не " +
         "расслышала или не поняла вопрос, попроси повторить одной короткой фразой."
+
+/** Версия встроенного характера: растёт, когда меняем дефолтный тон. */
+const val PERSONALITY_VERSION = 2
+
+/** Репозиторий памяти по умолчанию: приватный, отдельно от кода. */
+const val MEMORY_REPO_DEFAULT = "mensori-dev/rose-memory"
 
 /** Файл знаний о хозяине: так же называется в assets и в репозитории. */
 const val KNOWLEDGE_PATH = "knowledge/owner.md"
@@ -150,6 +173,7 @@ class SettingsStore(private val context: Context) {
         // 0.9: островок по умолчанию компактный и статичный, даже если старые
         // настройки сохранили большой размер или прогулки.
         migrateIslandOnce()
+        migratePersonalityOnce()
         // MMS убрали из сборки: если он был выбран, тихо переводим на системный.
         val storedMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM
         val voiceMode = if (storedMode == LEGACY_VOICE_MMS) {
@@ -206,6 +230,9 @@ class SettingsStore(private val context: Context) {
             githubRepo = prefs.getString(KEY_GH_REPO, "mensori-dev/rose-assistant")
                 ?: "mensori-dev/rose-assistant",
             githubBranch = prefs.getString(KEY_GH_BRANCH, "main") ?: "main",
+            memorySync = prefs.getBoolean(KEY_MEMORY_SYNC, true),
+            memoryRepo = prefs.getString(KEY_MEMORY_REPO, MEMORY_REPO_DEFAULT)
+                ?: MEMORY_REPO_DEFAULT,
             monitorPackages = prefs.getString(KEY_MONITOR_PACKAGES, DEFAULT_MONITOR_PACKAGES)
                 ?: DEFAULT_MONITOR_PACKAGES,
         )
@@ -255,6 +282,19 @@ class SettingsStore(private val context: Context) {
             .apply()
     }
 
+    /**
+     * Новый тон 0.15.1 приезжает один раз. Если человек уже правил характер,
+     * его текст остаётся: подменяем только пустое или старый дефолт.
+     */
+    private fun migratePersonalityOnce() {
+        if (prefs.getInt(KEY_PERSONALITY_VERSION, 0) >= PERSONALITY_VERSION) return
+        val stored = prefs.getString(KEY_PERSONALITY, null)
+        if (stored == null || stored == LEGACY_PERSONALITY) {
+            prefs.edit().putString(KEY_PERSONALITY, DEFAULT_PERSONALITY).apply()
+        }
+        prefs.edit().putInt(KEY_PERSONALITY_VERSION, PERSONALITY_VERSION).apply()
+    }
+
     fun save(settings: RoseSettings) {
         prefs.edit()
             .putString(KEY_API_URL, settings.apiUrl)
@@ -300,6 +340,8 @@ class SettingsStore(private val context: Context) {
             .putString(KEY_GH_TOKEN, settings.githubToken)
             .putString(KEY_GH_REPO, settings.githubRepo)
             .putString(KEY_GH_BRANCH, settings.githubBranch)
+            .putBoolean(KEY_MEMORY_SYNC, settings.memorySync)
+            .putString(KEY_MEMORY_REPO, settings.memoryRepo)
             .putString(KEY_MONITOR_PACKAGES, settings.monitorPackages)
             .putString(KEY_KNOWLEDGE, knowledgeToStore(settings.knowledge))
             .apply()
@@ -370,6 +412,9 @@ class SettingsStore(private val context: Context) {
         const val KEY_GH_TOKEN = "github_token"
         const val KEY_GH_REPO = "github_repo"
         const val KEY_GH_BRANCH = "github_branch"
+        const val KEY_MEMORY_SYNC = "memory_sync"
+        const val KEY_MEMORY_REPO = "memory_repo"
+        const val KEY_PERSONALITY_VERSION = "personality_version"
         const val KEY_APP_ALIASES = "app_aliases"
         const val KEY_MONITOR_PACKAGES = "monitor_packages"
         const val LEGACY_VOICE_MMS = "mms"

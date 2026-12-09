@@ -25,6 +25,16 @@ class MemoryStore(context: Context) {
         saveFacts((current + clean).takeLast(100))
     }
 
+    /** Заменить список целиком: нужен синхронизации, чтобы слить чужие факты. */
+    fun replaceFacts(list: List<String>) {
+        val clean = list
+            .map { it.replace(Regex("\\s+"), " ").trim().take(200) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .takeLast(100)
+        saveFacts(clean)
+    }
+
     fun removeFact(fact: String) {
         val clean = fact.trim()
         saveFacts(facts().filterNot { it.equals(clean, ignoreCase = true) })
@@ -33,13 +43,36 @@ class MemoryStore(context: Context) {
     fun clearFacts() = saveFacts(emptyList())
 
     fun clear() {
-        prefs.edit().remove(KEY_FACTS).remove(KEY_SUMMARY).apply()
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .remove(KEY_FACTS)
+            .remove(KEY_SUMMARY)
+            .putLong(KEY_FACTS_AT, now)
+            .putLong(KEY_SUMMARY_AT, now)
+            .apply()
     }
+
+    /** Когда факты менялись локально: нужно, чтобы не затереть свежие своим. */
+    fun factsUpdatedAt(): Long = prefs.getLong(KEY_FACTS_AT, 0L)
 
     fun summary(): String = prefs.getString(KEY_SUMMARY, "").orEmpty().trim()
 
+    /** Когда резюме менялось локально: по этому времени решаем, чьё свежее. */
+    fun summaryUpdatedAt(): Long = prefs.getLong(KEY_SUMMARY_AT, 0L)
+
     fun setSummary(text: String) {
-        prefs.edit().putString(KEY_SUMMARY, text.trim()).apply()
+        prefs.edit()
+            .putString(KEY_SUMMARY, text.trim())
+            .putLong(KEY_SUMMARY_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    /** Поставить резюме с чужой датой: после чтения из GitHub. */
+    fun replaceSummary(text: String, updatedAt: Long) {
+        prefs.edit()
+            .putString(KEY_SUMMARY, text.trim())
+            .putLong(KEY_SUMMARY_AT, updatedAt)
+            .apply()
     }
 
     fun promptBlock(): String {
@@ -60,11 +93,16 @@ class MemoryStore(context: Context) {
     }
 
     private fun saveFacts(list: List<String>) {
-        prefs.edit().putString(KEY_FACTS, list.joinToString("\n")).apply()
+        prefs.edit()
+            .putString(KEY_FACTS, list.joinToString("\n"))
+            .putLong(KEY_FACTS_AT, System.currentTimeMillis())
+            .apply()
     }
 
     private companion object {
         const val KEY_FACTS = "facts"
+        const val KEY_FACTS_AT = "facts_updated_at"
         const val KEY_SUMMARY = "summary"
+        const val KEY_SUMMARY_AT = "summary_updated_at"
     }
 }

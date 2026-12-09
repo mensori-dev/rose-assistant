@@ -11,8 +11,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import com.rose.assistant.CrashLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -291,43 +294,78 @@ object RoseEyes {
     }
 
     /** Снимок экрана для зрения модели. null, если система не дала (защищённое окно). */
-    suspend fun screenshot(context: Context, maxSize: Int = 1280): File? =
+    suspend fun screenshot(context: Context, maxSize: Int = 1000): File? = shotMutex.withLock {
         withContext(Dispatchers.Main) {
-            val service = connected ?: return@withContext null
+            val service = connected ?: run {
+                CrashLog.write("eyes", "screenshot: служба не подключена")
+                return@withContext null
+            }
             suspendCancellableCoroutine { cont ->
                 val executor = Executors.newSingleThreadExecutor()
                 var resumed = false
                 fun finish(file: File?) {
                     if (!resumed) {
                         resumed = true
-                        cont.resume(file)
+                        if (cont.isActive) cont.resume(file)
                     }
-                    executor.shutdown()
+                    runCatching { executor.shutdown() }
                 }
+                cont.invokeOnCancellation { runCatching { executor.shutdown() } }
                 runCatching {
                     service.takeScreenshot(
                         Display.DEFAULT_DISPLAY,
                         executor,
                         object : AccessibilityService.TakeScreenshotCallback {
                             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                                val buffer = result.hardwareBuffer
-                                val bitmap = try {
-                                    Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                                        ?.copy(Bitmap.Config.ARGB_8888, false)
-                                } finally {
-                                    buffer.close()
+                                // Раньше исключение здесь убивало поток executor'а,
+                                // а с ним и весь процесс: это и было «вылетает на экране».
+                                try {
+                                    val buffer = result.hardwareBuffer
+                                    val bitmap = try {
+                                        Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                                    } finally {
+                                        runCatching { buffer.close() }
+                                    }
+                                    if (bitmap == null) {
+                                        CrashLog.write("eyes", "screenshot: bitmap null")
+                                        finish(null)
+                                        return
+                                    }
+                                    val file = try {
+                                        saveShot(context, bitmap, maxSize)
+                                    } catch (t: Throwable) {
+                                        CrashLog.write("eyes", "screenshot save: $t")
+                                        runCatching { bitmap.recycle() }
+                                        null
+                                    }
+                                    CrashLog.write(
+                                        "eyes",
+                                        "screenshot ok=${file?.length() ?: 0} max=$maxSize",
+                                    )
+                                    finish(file)
+                                } catch (t: Throwable) {
+                                    CrashLog.write("eyes", "screenshot callback: $t")
+                                    finish(null)
                                 }
-                                finish(bitmap?.let { saveShot(context, it, maxSize) })
                             }
 
                             override fun onFailure(errorCode: Int) {
+                                CrashLog.write("eyes", "screenshot fail: $errorCode")
                                 finish(null)
                             }
                         },
                     )
-                }.onFailure { finish(null) }
+                }.onFailure {
+                    CrashLog.write("eyes", "screenshot start: $it")
+                    finish(null)
+                }
             }
         }
+    }
+
+    /** Два снимка сразу не нужны: второй ждёт первый, иначе память удваивается. */
+    private val shotMutex = Mutex()
 
     private fun saveShot(context: Context, source: Bitmap, maxSize: Int): File? = runCatching {
         val dir = File(context.cacheDir, "eyes").apply { mkdirs() }

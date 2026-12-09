@@ -188,6 +188,8 @@ object PiperEngine {
                     if (token != runId || stopRequested) break
                     queue.offer(samples)
                 }
+            } catch (_: InterruptedException) {
+                // Стоп прерывает поток синтеза: это штатно, не ошибка.
             } catch (t: Throwable) {
                 CrashLog.write("piper", "speak failed: $t")
                 if (error == null) {
@@ -195,10 +197,17 @@ object PiperEngine {
                 }
             } finally {
                 // Сигнал конца обязан дойти до потребителя, даже если очередь
-                // полна: иначе речь висела бы до таймаута стопа.
+                // полна: иначе речь висела бы до таймаута стопа. Но стоп
+                // прерывает поток, и тогда END уже никому не нужен.
                 while (true) {
-                    if (queue.offer(END, 100, TimeUnit.MILLISECONDS)) break
-                    if (token != runId) break
+                    if (token != runId || stopRequested) break
+                    val added = try {
+                        queue.offer(END, 100, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
+                    if (added) break
                 }
             }
         }.apply {

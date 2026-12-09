@@ -98,6 +98,50 @@ fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
             TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
         }
 
+        SectionTitle("GitHub")
+        SwitchLine(
+            label = "Хранить память в GitHub",
+            checked = vm.settings.memorySync,
+            onChange = vm::setMemorySyncEnabled,
+        )
+        var repoDraft by remember(vm.settings.memoryRepo) {
+            mutableStateOf(vm.settings.memoryRepo)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = repoDraft,
+                onValueChange = { repoDraft = it },
+                label = { Text("Репозиторий, owner/name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { vm.setMemoryRepo(repoDraft) }) { Text("Сохранить") }
+        }
+        Text(
+            text = "Только приватный репозиторий. Пароли, коды и токены туда не " +
+                "пишутся. Нужен токен GitHub из раздела «Код на телефоне».",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+        )
+        TextButton(
+            onClick = vm::syncMemoryNow,
+            enabled = !vm.memorySyncBusy,
+        ) {
+            Text(if (vm.memorySyncBusy) "Синхронизирую…" else "Синхронизировать сейчас")
+        }
+        if (vm.memorySyncStatus.isNotBlank()) {
+            Text(
+                text = vm.memorySyncStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+            )
+        }
+
         SectionTitle("Дневник")
         Text(
             text = "Короткие итоги прошлых дней. По ним Rose вспоминает, что вы " +

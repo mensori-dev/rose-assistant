@@ -56,6 +56,13 @@ class GitHubClient {
             }
         }
 
+    /** Публичный ли репозиторий. null значит «не нашли или нет прав». */
+    suspend fun isPrivate(settings: RoseSettings): Boolean? = withContext(Dispatchers.IO) {
+        val (code, text) = request(settings, "GET", base(settings))
+        if (code !in 200..299) return@withContext null
+        runCatching { JSONObject(text).optBoolean("private", false) }.getOrNull()
+    }
+
     suspend fun readFile(settings: RoseSettings, path: String): String? =
         withContext(Dispatchers.IO) {
             val url = "${base(settings)}/contents/${encodePath(path.trim().trim('/'))}" +
