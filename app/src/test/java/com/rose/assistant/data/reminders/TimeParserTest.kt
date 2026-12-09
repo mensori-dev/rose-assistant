@@ -153,4 +153,12 @@ class TimeParserTest {
     fun `таймер на полчаса`() {
         assertEquals(1800, TimeParser.parseDuration("засеки полчаса"))
     }
+
+    @Test
+    fun `заглавная первая буква не мешает`() {
+        val parsed = TimeParser.parseReminder("Напомни завтра в 9:30 планёрка", now())
+        assertNotNull(parsed)
+        assertEquals(at(9, 30, dayShift = 1), parsed!!.at)
+        assertEquals("планёрка", parsed.task)
+    }
 }

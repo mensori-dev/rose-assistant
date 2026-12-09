@@ -1,6 +1,7 @@
 package com.rose.assistant.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
@@ -98,6 +99,20 @@ object RoseEyes {
     fun isConnected(): Boolean = connected != null
 
     /**
+     * Что служба реально умеет: снимок экрана и жесты (свайпы). Это не
+     * догадка, а флаги, которые система выдала по конфигу службы.
+     */
+    fun capabilitiesText(): String = runCatching {
+        val service = connected ?: return@runCatching "служба не подключена"
+        val info = service.serviceInfo ?: return@runCatching "служба без сведений"
+        val caps = info.capabilities
+        val shot = caps and AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT != 0
+        val gestures = caps and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0
+        "снимок экрана: ${if (shot) "да" else "нет"}, " +
+            "жесты: ${if (gestures) "да" else "нет"}"
+    }.getOrElse { error -> "не удалось спросить службу: ${error.javaClass.simpleName}" }
+
+    /**
      * Честно говорит, что мешает глазам прямо сейчас. null — всё в порядке.
      * Системный список и живое подключение это разные вещи: бывает, доступ
      * включён, а служба ещё не поднялась после обновления.
@@ -127,18 +142,39 @@ object RoseEyes {
             return "Служба подключена, но на экране нет читаемого текста."
         }
         val app = screen.packageName.ifBlank { "неизвестное приложение" }
-        return "Всё работает. Вижу «$app», ${lines.size} строк текста."
+        val caps = capabilitiesText()
+        val hint = if (caps.contains("жесты: нет")) {
+            "\nСвайпов нет: служба поднялась со старым конфигом. " +
+                "Выключи Rose в настройках доступности и включи заново."
+        } else {
+            ""
+        }
+        return "Всё работает. Вижу «$app», ${lines.size} строк текста. Умею: $caps.$hint"
     }
 
     /** Выдан ли доступ к экрану: проверяем системный список, а не только ссылку. */
     fun isEnabled(context: Context): Boolean {
         val expected = ComponentName(context, RoseAccessibilityService::class.java)
-            .flattenToString()
+        // Android пишет в настройки короткую форму
+        // (com.rose.assistant/.automation.RoseAccessibilityService), а
+        // flattenToString даёт длинную. Раньше сравнение было только с длинной,
+        // поэтому включённая служба считалась выключенной и Rose отказывалась
+        // смотреть экран при живом подключении.
+        val full = expected.flattenToString()
+        val short = expected.flattenToShortString()
         val raw = Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         ) ?: return false
-        return raw.split(':').any { it.equals(expected, ignoreCase = true) }
+        return raw.split(':').any { entry ->
+            val clean = entry.trim()
+            clean.equals(full, ignoreCase = true) ||
+                clean.equals(short, ignoreCase = true) ||
+                ComponentName.unflattenFromString(clean)?.let { parsed ->
+                    parsed.packageName == expected.packageName &&
+                        parsed.className == expected.className
+                } == true
+        }
     }
 
     fun openSettings(context: Context) {
@@ -202,15 +238,22 @@ object RoseEyes {
 
         val found = ArrayList<AccessibilityNodeInfo>()
         find(root, found) { label(it).lowercase(Locale.ROOT).contains(needle) }
-        if (found.isEmpty()) return@onMain "На экране не нашла «$query»."
+        if (found.isEmpty()) {
+            CrashLog.write("eyes", "tap: не нашла «$query» в ${root.packageName}")
+            return@onMain "На экране не нашла «$query»."
+        }
 
         val target = found.firstOrNull { it.isClickable && it.isEnabled }
             ?: found.asSequence().mapNotNull { clickableParent(it) }.firstOrNull()
-            ?: return@onMain "Нашла «${label(found.first())}», но она не нажимается."
+            ?: run {
+                CrashLog.write("eyes", "tap: «$query» не нажимается")
+                return@onMain "Нашла «${label(found.first())}», но она не нажимается."
+            }
 
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             "Нажала «${label(found.first())}»."
         } else {
+            CrashLog.write("eyes", "tap: ACTION_CLICK отказал для «$query»")
             "Кнопка «${label(found.first())}» есть, а нажатие не прошло."
         }
     }
@@ -289,6 +332,8 @@ object RoseEyes {
         if (service.dispatchGesture(gesture, null, null)) {
             if (down) "Листаю вниз." else "Листаю вверх."
         } else {
+            CrashLog.write("eyes", "scroll: dispatchGesture false, canPerformGestures=" +
+                service.serviceInfo.capabilities)
             BROKEN
         }
     }

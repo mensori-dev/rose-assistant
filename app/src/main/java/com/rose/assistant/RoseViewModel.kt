@@ -1537,7 +1537,22 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
     private fun handleCommand(raw: String): Boolean {
-        val hit = handleCommandInner(raw)
+        // Одна сломанная команда не должна ронять приложение: раньше ошибка
+        // инициализации TimeParser вылетала из этого места и убивала процесс.
+        val hit = try {
+            handleCommandInner(raw)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            CrashLog.write(
+                "cmd",
+                "crash: ${error.javaClass.simpleName}: ${error.message} | $raw",
+            )
+            answerTo(
+                raw,
+                "Сломалась на этой команде: ${error.message ?: error.javaClass.simpleName}.",
+            )
+            true
+        }
         // Единственная честная точка: сработала локальная команда или фраза
         // ушла в модель. Раньше лог роутера показывал пустой text и путал.
         CrashLog.write(
@@ -2584,7 +2599,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             else -> {
                 val minutes = Regex("кажд(ые|ую|ый)\\s+(\\d+)\\s*мин").find(text)
                 val hours = Regex("кажд(ые|ый)\\s+(\\d+)\\s*час").find(text)
-                val hourWord = Regex("кажд(ый|ые)\\s+час\\b").containsMatchIn(text)
+                val hourWord = Regex("кажд(ый|ые)\\s+час(?![а-яёa-z0-9])").containsMatchIn(text)
                 when {
                     minutes != null -> minutes.groupValues[2].toIntOrNull()
                     hours != null -> hours.groupValues[2].toIntOrNull()?.times(60)

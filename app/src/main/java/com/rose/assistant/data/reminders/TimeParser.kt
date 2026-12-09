@@ -28,17 +28,29 @@ object TimeParser {
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
     private val TOKEN = Regex("\\S+")
-    private val DAY_WORD = Regex("(?U)\\b(сегодня|завтра|послезавтра)\\b", RegexOption.IGNORE_CASE)
+    // Флаг U (UNICODE_CHARACTER_CLASS) здесь стоял зря и был ловушкой: десктопная
+    // JVM его понимает, а Android компилирует регекспы через ICU и падает с
+    // PatternSyntaxException на инициализации класса. Ошибка убивала процесс на
+    // первой же команде про время. Но и без него \b не считает кириллицу словом
+    // ни на JVM, ни на Android, поэтому границы заданы явными lookaround'ами.
+    private const val WORD_START = "(?<![а-яёa-z0-9])"
+    private const val WORD_END = "(?![а-яёa-z0-9])"
+
+    private val DAY_WORD = Regex(
+        WORD_START + "(сегодня|завтра|послезавтра)" + WORD_END,
+        RegexOption.IGNORE_CASE,
+    )
     private val REPEAT_DAILY = Regex(
-        "(?U)\\b(каждый день|ежедневно|каждое утро|каждый вечер|каждую ночь)\\b",
+        WORD_START + "(каждый день|ежедневно|каждое утро|каждый вечер|каждую ночь)" +
+            WORD_END,
         RegexOption.IGNORE_CASE,
     )
     private val REPEAT_WEEKDAYS = Regex(
-        "(?U)\\b(по будням|по рабочим дням|каждый будний день)\\b",
+        WORD_START + "(по будням|по рабочим дням|каждый будний день)" + WORD_END,
         RegexOption.IGNORE_CASE,
     )
     private val STANDALONE_DAYPART = Regex(
-        "(?U)\\b(утром|днем|вечером|ночью|в обед)\\b",
+        WORD_START + "(утром|днем|вечером|ночью|в обед)" + WORD_END,
         RegexOption.IGNORE_CASE,
     )
     private val MONTHS = mapOf(
@@ -47,14 +59,15 @@ object TimeParser {
         "сентября" to 9, "октября" to 10, "ноября" to 11, "декабря" to 12,
     )
     private val DATE_WORD = Regex(
-        "(?U)\\b(\\d{1,2}|[а-я]+)\\s+(января|февраля|марта|апреля|мая|июня|" +
-            "июля|августа|сентября|октября|ноября|декабря)\\b",
+        WORD_START + "(\\d{1,2}|[а-я]+)\\s+(января|февраля|марта|апреля|мая|июня|" +
+            "июля|августа|сентября|октября|ноября|декабря)" + WORD_END,
         RegexOption.IGNORE_CASE,
     )
     private val TRIGGER = Regex(
-        "(?U)^\\s*(напомни(?:ть)?|напоминание|поставь напоминание|создай напоминание)\\b[\\s,:;-]*",
-        RegexOption.IGNORE_CASE,
+        "^\\s*(напомни(?:ть)?|напоминание|поставь напоминание|создай напоминание)" +
+            WORD_END + "[\\s,:;-]*",
     )
+    private val PREFIX_FILLERS = Regex("^\\s*(мне|пожалуйста|надо)" + WORD_END + "[\\s,:;-]*")
 
     private val NUMBER_WORDS = mapOf(
         "ноль" to 0,
@@ -450,13 +463,23 @@ object TimeParser {
         }
 
         var task = removeRanges(raw, cuts)
-        task = TRIGGER.replace(task, "")
-        task = task.replace(Regex("^\\s*(мне|пожалуйста|надо)\\b[\\s,:;-]*", RegexOption.IGNORE_CASE), "")
+        // Слова-обёртки ищем по нижнему регистру: на JVM без флага U кириллица
+        // в регистронезависимом поиске не складывается, а полагаться на ICU
+        // вслепую не хочется. Длина при lowercase для русского сохраняется.
+        task = stripPrefix(TRIGGER, task)
+        task = stripPrefix(PREFIX_FILLERS, task)
         task = task.replace(Regex("^\\s*о\\s+", RegexOption.IGNORE_CASE), "")
         task = task.replace(Regex("\\s+"), " ").trim().trim(':', ',', '-', ';', '.')
         if (task.isBlank()) task = "Напоминание"
 
         return ParsedTime(at = result, repeat = repeat, task = task, source = source)
+    }
+
+    /** Срезает начало строки по совпадению, найденному в нижнем регистре. */
+    private fun stripPrefix(pattern: Regex, text: String): String {
+        val match = pattern.find(text.lowercase(Locale.ROOT)) ?: return text
+        if (match.range.first != 0) return text
+        return text.substring(match.range.last + 1)
     }
 
     private fun removeRanges(raw: String, ranges: List<IntRange>): String {
