@@ -63,51 +63,64 @@ private val RoseColorScheme = darkColorScheme(
     error = Color(0xFFFFB4AB),
 )
 
-/** Manrope: тёплый, но строгий. Один шрифт на всё приложение. */
-private val Manrope = FontFamily(Font(R.font.manrope))
+/**
+ * Inter: три веса, как в приложении, на которое мы смотрим. Один шрифт на всё:
+ * чат, списки, настройки, островок и виджет.
+ */
+private val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+)
 
 private val Base = Typography()
 
 private val RoseTypography = Typography(
-    // Крупный заголовок экрана: сразу даёт воздух.
+    // Заголовок экрана: полужирный, но без плакатности. Она человек, а не раздел.
     titleLarge = Base.titleLarge.copy(
-        fontFamily = Manrope,
-        fontSize = 34.sp,
-        lineHeight = 39.sp,
+        fontFamily = Inter,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.8).sp,
+        letterSpacing = (-0.6).sp,
     ),
     titleMedium = Base.titleMedium.copy(
-        fontFamily = Manrope,
+        fontFamily = Inter,
         fontSize = 19.sp,
         lineHeight = 25.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.3).sp,
     ),
     bodyLarge = Base.bodyLarge.copy(
-        fontFamily = Manrope,
-        fontSize = 17.sp,
-        lineHeight = 24.sp,
+        fontFamily = Inter,
+        fontSize = 16.sp,
+        lineHeight = 23.sp,
+        letterSpacing = (-0.1).sp,
     ),
     bodyMedium = Base.bodyMedium.copy(
-        fontFamily = Manrope,
+        fontFamily = Inter,
         fontSize = 15.sp,
         lineHeight = 21.sp,
     ),
     bodySmall = Base.bodySmall.copy(
-        fontFamily = Manrope,
+        fontFamily = Inter,
         fontSize = 13.sp,
         lineHeight = 18.sp,
     ),
     labelLarge = Base.labelLarge.copy(
-        fontFamily = Manrope,
+        fontFamily = Inter,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.2.sp,
     ),
     labelMedium = Base.labelMedium.copy(
-        fontFamily = Manrope,
+        fontFamily = Inter,
         fontSize = 12.sp,
+    ),
+    labelSmall = Base.labelSmall.copy(
+        fontFamily = Inter,
+        fontSize = 11.sp,
+        letterSpacing = 0.1.sp,
     ),
 )
 

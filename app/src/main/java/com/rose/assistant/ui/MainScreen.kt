@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,10 +73,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +114,103 @@ import com.rose.assistant.ui.theme.RoseBackgroundBrush
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import com.rose.assistant.ui.theme.RoseBloodSoft
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.sin
+
+/** Строка ленты: либо разделитель дня, либо сообщение со своими границами группы. */
+private sealed interface ChatRow {
+    data class Day(val key: String, val label: String) : ChatRow
+    data class Msg(
+        val message: UiMessage,
+        val first: Boolean,
+        val last: Boolean,
+        val answered: Boolean,
+    ) : ChatRow
+}
+
+private fun dayKey(at: Long): String {
+    val c = Calendar.getInstance().apply { timeInMillis = at }
+    return "${c.get(Calendar.YEAR)}-${c.get(Calendar.DAY_OF_YEAR)}"
+}
+
+private fun dayLabel(at: Long, now: Long): String {
+    val today = dayKey(now)
+    val yesterday = dayKey(now - 24 * 60 * 60 * 1000L)
+    val key = dayKey(at)
+    if (key == today) return "сегодня"
+    if (key == yesterday) return "вчера"
+    val sameYear = Calendar.getInstance().apply { timeInMillis = at }.get(Calendar.YEAR) ==
+        Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.YEAR)
+    val pattern = if (sameYear) "d MMMM" else "d MMMM yyyy"
+    return SimpleDateFormat(pattern, Locale("ru")).format(Date(at))
+}
+
+/**
+ * Собирает ленту в стиле тг: дни разделителями, подряд идущие сообщения одного
+ * автора в группы. Двойная галочка ставится, только если после сообщения
+ * человека действительно был ответ Rose.
+ */
+private fun buildChatRows(messages: List<UiMessage>, now: Long): List<ChatRow> {
+    if (messages.isEmpty()) return emptyList()
+    val answered = HashSet<Long>()
+    var roseAfter = false
+    for (index in messages.indices.reversed()) {
+        val message = messages[index]
+        if (!message.fromUser) {
+            roseAfter = true
+        } else if (roseAfter) {
+            answered += message.id
+        }
+    }
+
+    fun at(message: UiMessage): Long = if (message.createdAt > 0L) message.createdAt else now
+    fun kind(message: UiMessage): String = message.kind ?: "text"
+    fun sameGroup(a: UiMessage, b: UiMessage): Boolean =
+        a.fromUser == b.fromUser && kind(a) == kind(b) && dayKey(at(a)) == dayKey(at(b))
+
+    val rows = ArrayList<ChatRow>(messages.size + 4)
+    var currentDay = ""
+    messages.forEachIndexed { index, message ->
+        val key = dayKey(at(message))
+        if (key != currentDay) {
+            currentDay = key
+            rows += ChatRow.Day(key, dayLabel(at(message), now))
+        }
+        val previous = messages.getOrNull(index - 1)
+        val next = messages.getOrNull(index + 1)
+        rows += ChatRow.Msg(
+            message = message,
+            first = previous == null || !sameGroup(previous, message),
+            last = next == null || !sameGroup(message, next),
+            answered = answered.contains(message.id),
+        )
+    }
+    return rows
+}
+
+/** Круглая кнопка «вниз»: появляется, когда человек читает историю. */
+@Composable
+private fun DownToLatest(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF1C1C22))
+            .border(1.dp, Color(0x1AFFFFFF), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "↓",
+            fontSize = 17.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 @Composable
 fun MainScreen(
@@ -186,11 +286,36 @@ fun MainScreen(
 
     val listState = rememberLazyListState()
     val showTyping = status == RoseStatus.THINKING
-    val itemCount = messages.size + if (showTyping) 1 else 0
+    val now = remember(messages.size) { System.currentTimeMillis() }
+    val rows = remember(messages, now) { buildChatRows(messages, now) }
+    val itemCount = rows.size + if (showTyping) 1 else 0
 
-    LaunchedEffect(itemCount) {
-        if (itemCount > 0) listState.animateScrollToItem(itemCount - 1)
+    // У низа человек или ушёл читать историю: от этого зависит автоскролл.
+    val atBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            last == null || last.index >= info.totalItemsCount - 2
+        }
     }
+    var followTail by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) followTail = !listState.canScrollForward
+        }
+    }
+    var landed by remember { mutableStateOf(false) }
+    LaunchedEffect(itemCount) {
+        if (itemCount == 0) return@LaunchedEffect
+        if (!landed) {
+            // Первый показ: сразу к последнему сообщению, без анимации и рывка.
+            listState.scrollToItem(itemCount - 1)
+            landed = true
+        } else if (followTail) {
+            listState.animateScrollToItem(itemCount - 1)
+        }
+    }
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = Modifier
@@ -251,7 +376,6 @@ fun MainScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.95f),
                             textAlign = TextAlign.Center,
-                            letterSpacing = 1.sp,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -265,38 +389,71 @@ fun MainScreen(
                         Text(
                             text = "скажи или напиши",
                             textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             letterSpacing = 1.5.sp,
                         )
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
-                    items(messages, key = { it.id }) { message ->
-                        MessageBubble(
-                            message = message,
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            ),
-                            onReact = onReact,
-                            onOpenAction = onOpenAction,
-                        )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 6.dp),
+                    ) {
+                        items(
+                            items = rows,
+                            key = { row ->
+                                when (row) {
+                                    is ChatRow.Day -> "day-${row.key}"
+                                    is ChatRow.Msg -> row.message.id
+                                }
+                            },
+                        ) { row ->
+                            when (row) {
+                                is ChatRow.Day -> DayDivider(row.label)
+                                is ChatRow.Msg -> MessageBubble(
+                                    message = row.message,
+                                    firstInGroup = row.first,
+                                    lastInGroup = row.last,
+                                    answered = row.answered,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    ),
+                                    onReact = onReact,
+                                    onOpenAction = onOpenAction,
+                                )
+                            }
+                        }
+                        if (showTyping) {
+                            item(key = "typing") {
+                                TypingBubble(modifier = Modifier.animateItem(fadeInSpec = tween(200)))
+                            }
+                        }
                     }
-                    if (showTyping) {
-                        item(key = "typing") {
-                            TypingBubble(modifier = Modifier.animateItem(fadeInSpec = tween(200)))
+
+                    // Из глубины истории не дёргаем ленту, а предлагаем вернуться.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !atBottom && rows.isNotEmpty(),
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(120)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 2.dp, bottom = 6.dp),
+                    ) {
+                        DownToLatest {
+                            scope.launch {
+                                listState.animateScrollToItem(itemCount - 1)
+                            }
                         }
                     }
                 }
@@ -336,19 +493,14 @@ private fun Header(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 4.dp),
+            .padding(top = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(52.dp)
+                .size(42.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF141418))
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                    shape = CircleShape,
-                ),
+                .background(Color(0xFF141418)),
             contentAlignment = Alignment.Center,
         ) {
             AndroidView(
@@ -368,15 +520,13 @@ private fun Header(
             )
         }
 
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(11.dp))
 
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "ROSE",
+                text = "Rose",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.95f),
-                letterSpacing = 7.sp,
-                fontWeight = FontWeight.Light,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.96f),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
@@ -387,7 +537,6 @@ private fun Header(
                         text = label,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        letterSpacing = 0.5.sp,
                     )
                 }
                 if (status == RoseStatus.LISTENING) {
@@ -395,24 +544,23 @@ private fun Header(
                     LevelBars(level)
                 }
             }
-            val option = modelOption(model)
-            Text(
-                text = buildString {
-                    append(model.ifBlank { "модель не выбрана" })
-                    if (option?.vision == true) append(" · видит фото")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenModel)
-                    .padding(top = 2.dp, end = 6.dp, bottom = 2.dp),
-            )
         }
 
-        Spacer(Modifier.weight(1f))
-
+        val option = modelOption(model)
+        Text(
+            text = buildString {
+                append(model.ifBlank { "модель не выбрана" })
+                if (option?.vision == true) append(" · видит фото")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            maxLines = 1,
+            modifier = Modifier
+                .widthIn(max = 130.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenModel)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+        )
     }
 }
 

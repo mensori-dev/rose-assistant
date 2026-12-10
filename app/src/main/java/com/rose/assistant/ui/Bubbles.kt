@@ -65,6 +65,9 @@ import java.util.Locale
 fun MessageBubble(
     message: UiMessage,
     modifier: Modifier = Modifier,
+    firstInGroup: Boolean = true,
+    lastInGroup: Boolean = true,
+    answered: Boolean = false,
     onReact: (Long, String?) -> Unit = { _, _ -> },
     onOpenAction: (ActionCard) -> Unit = {},
 ) {
@@ -90,15 +93,18 @@ fun MessageBubble(
     }
     val fromUser = message.fromUser
     var pickerOpen by remember(message.id) { mutableStateOf(false) }
+    // Внутри группы углы полные, хвостик остаётся только у последнего пузыря.
     val shape = RoundedCornerShape(
-        topStart = 22.dp,
-        topEnd = 22.dp,
-        bottomEnd = if (fromUser) 8.dp else 22.dp,
-        bottomStart = if (fromUser) 22.dp else 8.dp,
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomEnd = if (lastInGroup && fromUser) 6.dp else 18.dp,
+        bottomStart = if (lastInGroup && !fromUser) 6.dp else 18.dp,
     )
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = if (firstInGroup) 8.dp else 2.dp),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
     ) {
         Column(horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
@@ -110,29 +116,22 @@ fun MessageBubble(
                 Spacer(Modifier.height(4.dp))
             }
 
-            val gradient = if (fromUser) {
-                Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
+            val backgroundModifier = if (fromUser) {
+                Modifier.background(Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep)))
             } else {
-                null
-            }
-            val backgroundModifier = if (gradient != null) {
-                Modifier.background(gradient)
-            } else {
-                Modifier
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f), shape)
+                Modifier.background(Color(0xFF141418))
             }
 
             Box(
                 modifier = Modifier
-                    .widthIn(max = 330.dp)
+                    .widthIn(max = 300.dp)
                     .clip(shape)
                     .then(backgroundModifier)
                     .combinedClickable(
                         onClick = { pickerOpen = false },
                         onLongClick = { pickerOpen = !pickerOpen },
                     )
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Column {
                     val hasAttachments = message.attachments.isNotEmpty() ||
@@ -158,6 +157,11 @@ fun MessageBubble(
                             },
                         )
                     }
+                    MessageMeta(
+                        at = message.createdAt,
+                        fromUser = fromUser,
+                        answered = answered,
+                    )
                 }
             }
 
@@ -173,6 +177,55 @@ fun MessageBubble(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
+        }
+    }
+}
+
+/** Разделитель дней: «сегодня», «вчера», потом дата. Тихо, по центру. */
+@Composable
+fun DayDivider(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 2.dp),
+    )
+}
+
+/**
+ * Время и галочки в правом нижнем углу пузыря. Одна галочка: отправлено.
+ * Две: Rose уже ответила. Без выдуманного «прочитано», только факт.
+ */
+@Composable
+private fun MessageMeta(at: Long, fromUser: Boolean, answered: Boolean) {
+    if (at <= 0L) return
+    val label = SimpleDateFormat("HH:mm", Locale("ru")).format(Date(at))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (fromUser) {
+                Color(0xFFFFF1F3).copy(alpha = 0.62f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            },
+        )
+        if (fromUser) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = if (answered) "✓✓" else "✓",
+                fontSize = 11.sp,
+                color = Color(0xFFFFF1F3).copy(alpha = if (answered) 0.9f else 0.5f),
+            )
         }
     }
 }
