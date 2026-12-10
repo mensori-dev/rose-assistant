@@ -1,5 +1,7 @@
 package com.rose.assistant.ui
 
+import android.content.Intent
+import android.provider.AlarmClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -26,11 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
+import com.rose.assistant.data.ActionCard
 import com.rose.assistant.ui.settings.ScenariosScreen
 import com.rose.assistant.ui.settings.SettingsHubScreen
 import com.rose.assistant.ui.settings.SettingsSection
@@ -48,6 +52,28 @@ fun RoseApp(
     var tab by rememberSaveable { mutableStateOf(RoseTab.CHAT) }
     var workSection by rememberSaveable { mutableStateOf(WorkSection.HUB) }
     var moreEntry by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
+    val context = LocalContext.current
+    // Карточка действия ведёт туда, где это действие живёт.
+    val openAction: (ActionCard) -> Unit = { card ->
+        when (card.target) {
+            "notes" -> {
+                workSection = WorkSection.NOTES
+                tab = RoseTab.WORK
+            }
+            "reminders" -> {
+                moreEntry = SettingsSection.REMINDERS
+                tab = RoseTab.MORE
+            }
+            "clock" -> {
+                runCatching {
+                    context.startActivity(
+                        Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+        }
+    }
     val imeVisible = WindowInsets.isImeVisible
 
     // Позвали словом «Роуз»: открываем чат и сразу слушаем.
@@ -157,6 +183,7 @@ fun RoseApp(
                         onStopAndSend = vm::stopListeningAndSend,
                         onSendDraft = vm::sendDraft,
                         onReact = vm::setReaction,
+                        onOpenAction = openAction,
                         onAttachImages = vm::attachImages,
                         onAttachFiles = vm::attachFiles,
                         onRemoveAttachment = vm::removeAttachment,

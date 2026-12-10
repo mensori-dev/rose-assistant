@@ -99,6 +99,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.UiMessage
+import com.rose.assistant.data.ActionCard
 import com.rose.assistant.data.AttachmentKind
 import com.rose.assistant.data.AttachmentStore
 import com.rose.assistant.data.MAX_ATTACHMENTS
@@ -127,6 +128,7 @@ fun MainScreen(
     onStopAndSend: () -> Unit,
     onSendDraft: () -> Unit,
     onReact: (Long, String?) -> Unit,
+    onOpenAction: (ActionCard) -> Unit,
     onAttachImages: (List<Uri>) -> Unit,
     onAttachFiles: (List<Uri>) -> Unit,
     onRemoveAttachment: (Int) -> Unit,
@@ -289,6 +291,7 @@ fun MainScreen(
                                 ),
                             ),
                             onReact = onReact,
+                            onOpenAction = onOpenAction,
                         )
                     }
                     if (showTyping) {

@@ -49,6 +49,8 @@ class ChatClient {
         /** Короткие служебные фразы не должны стоить как полный ответ. */
         maxTokens: Int = 1000,
         timeoutMs: Int = 90_000,
+        /** Живые фразы о действиях говорятся свободнее обычного ответа. */
+        temperature: Double = 0.8,
     ): String = withContext(Dispatchers.IO) {
         // Один и тот же срез истории: и для проверки картинок, и для запроса.
         val recent = history.takeLast(24)
@@ -80,6 +82,7 @@ class ChatClient {
                 capabilities = capabilities,
                 maxTokens = maxTokens,
                 timeoutMs = timeoutMs,
+                temperature = temperature,
             )
         } catch (e: BlindImageException) {
             if (switched || fallback == null) throw e
@@ -94,6 +97,7 @@ class ChatClient {
                 capabilities = capabilities,
                 maxTokens = maxTokens,
                 timeoutMs = timeoutMs,
+                temperature = temperature,
             )
         }
     }
@@ -105,6 +109,7 @@ class ChatClient {
         capabilities: String?,
         maxTokens: Int = 1000,
         timeoutMs: Int = 90_000,
+        temperature: Double = 0.8,
     ): String {
         val rawUrl = settings.apiUrl.trim().trimEnd('/')
         if (!rawUrl.startsWith("https://")) {
@@ -120,7 +125,7 @@ class ChatClient {
 
         val body = JSONObject().apply {
             put("model", settings.model)
-            put("temperature", 0.8)
+            put("temperature", temperature)
             put("max_tokens", maxTokens)
             // GLM на z.ai по умолчанию "думает" перед ответом: для голосового
             // ассистента это лишние секунды и токены, поэтому глушим.

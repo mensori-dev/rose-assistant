@@ -340,25 +340,47 @@ private fun CompactIsland(ui: IslandUi, actions: IslandActions) {
                 )
             }
             .pointerInput(hapticsOn) {
-                // Свайп вниз по капсуле: палец легко промахивается мимо тапа.
-                var sum = 0f
+                // Вниз — открыть чат, вверх — заглушить Rose и убрать подсказку.
+                var down = 0f
+                var up = 0f
                 val threshold = 12.dp.toPx()
                 detectVerticalDragGestures(
                     onDragStart = {
-                        sum = 0f
+                        down = 0f
+                        up = 0f
                         actions.onTouch()
                     },
-                    onDragEnd = { sum = 0f },
-                    onDragCancel = { sum = 0f },
+                    onDragEnd = {
+                        down = 0f
+                        up = 0f
+                    },
+                    onDragCancel = {
+                        down = 0f
+                        up = 0f
+                    },
                 ) { change, dragAmount ->
                     change.consume()
-                    sum = if (dragAmount > 0f) sum + dragAmount else 0f
-                    if (sum > threshold) {
-                        sum = 0f
+                    if (dragAmount > 0f) {
+                        down += dragAmount
+                        up = 0f
+                    } else {
+                        up += -dragAmount
+                        down = 0f
+                    }
+                    if (down > threshold) {
+                        down = 0f
                         if (hapticsOn) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         actions.onOpen()
+                    } else if (up > threshold) {
+                        up = 0f
+                        if (hapticsOn) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        // Свайп вверх это «помолчи»: речь и задача встают,
+                        // подсказка уходит, пилюля возвращается в покой.
+                        actions.onStop()
                     }
                 }
             },

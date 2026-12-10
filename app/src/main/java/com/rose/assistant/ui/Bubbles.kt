@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rose.assistant.UiMessage
+import com.rose.assistant.data.ActionCard
 import com.rose.assistant.data.AttachmentKind
 import com.rose.assistant.data.AttachmentStore
 import com.rose.assistant.ui.theme.RoseBlood
@@ -63,6 +64,7 @@ fun MessageBubble(
     message: UiMessage,
     modifier: Modifier = Modifier,
     onReact: (Long, String?) -> Unit = { _, _ -> },
+    onOpenAction: (ActionCard) -> Unit = {},
 ) {
     if (message.kind == "note") {
         Text(
@@ -78,6 +80,10 @@ fun MessageBubble(
     }
     if (!message.fromUser && message.kind == "report") {
         ReportBubble(message, modifier)
+        return
+    }
+    if (!message.fromUser && message.kind == "action") {
+        ActionBubble(message, onOpenAction, modifier)
         return
     }
     val fromUser = message.fromUser
@@ -165,6 +171,60 @@ fun MessageBubble(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Карточка выполненного действия: тонкая рубиновая точка, подпись и переход
+ * туда, где действие живёт. Не спрашивает разрешения, потому что действие
+ * уже сделано: это след, а не предложение.
+ */
+@Composable
+private fun ActionBubble(
+    message: UiMessage,
+    onOpen: (ActionCard) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val card = ActionCard.decode(message.payload) ?: return
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        val shape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier
+                .widthIn(max = 330.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                    shape,
+                )
+                .clickable { onOpen(card) }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(RoseBlood),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = card.label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Открыть",
+                style = MaterialTheme.typography.labelSmall,
+                color = RoseBlood,
+            )
         }
     }
 }

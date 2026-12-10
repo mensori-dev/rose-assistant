@@ -39,6 +39,7 @@ import com.rose.assistant.automation.Scenario
 import com.rose.assistant.automation.ScenarioScheduler
 import com.rose.assistant.automation.ScenarioStore
 import com.rose.assistant.automation.ScenarioRunner
+import com.rose.assistant.data.ActionCard
 import com.rose.assistant.data.AttachmentKind
 import com.rose.assistant.data.AttachmentStore
 import com.rose.assistant.data.ChatAttachment
@@ -1753,7 +1754,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
         fun answer(text: String) = answerTo(raw, text)
         // Успех действия подтверждаем живой фразой, а не шаблоном.
-        fun act(fact: String, fallback: String) = sayAction(raw, fact, fallback)
+        fun act(fact: String, fallback: String, card: ActionCard? = null) =
+            sayAction(raw, fact, fallback, card)
 
         // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
         val cleanBody = body.trim('!', '.', ',', ' ')
@@ -1877,6 +1879,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     act(
                         fact = "заметка создана: ${command.text}",
                         fallback = "Записала: ${command.text}.",
+                        card = ActionCard(
+                            type = "note",
+                            label = "Заметка: ${command.text.take(40)}",
+                            target = "notes",
+                        ),
                     )
                 }
 
@@ -1999,6 +2006,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         act(
                             fact = "таймер на $size поставлен",
                             fallback = "Таймер на $size пошёл.",
+                            card = ActionCard(
+                                type = "timer",
+                                label = "Таймер $size",
+                                target = "clock",
+                            ),
                         )
                     }
 
@@ -2047,6 +2059,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         act(
                             fact = "будильник на $at поставлен",
                             fallback = "Будильник на $at.",
+                            card = ActionCard(
+                                type = "alarm",
+                                label = "Будильник на $at",
+                                target = "clock",
+                            ),
                         )
                     }
 
@@ -2114,6 +2131,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 act(
                     fact = "напоминание создано: $whenText, «${parsed.task}»",
                     fallback = "Запомнила: $whenText — ${parsed.task}.",
+                    card = ActionCard(
+                        type = "reminder",
+                        label = "Напоминание: ${parsed.task.take(40)}",
+                        target = "reminders",
+                    ),
                 )
             }
             return true
@@ -3190,7 +3212,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * автоответчик. Если модели нет или она тормозит, остаётся живой запасной
      * вариант, и человек всё равно слышит ответ сразу после паузы.
      */
-    private fun sayAction(raw: String, fact: String, fallback: String) {
+    private fun sayAction(raw: String, fact: String, fallback: String, card: ActionCard? = null) {
         replyJob?.cancel()
         replyJob = viewModelScope.launch {
             status = RoseStatus.THINKING
@@ -3207,6 +3229,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         capabilities = null,
                         maxTokens = 60,
                         timeoutMs = 6_000,
+                        temperature = 0.95,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -3223,6 +3246,18 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 ?: fallback
             val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = shown) }
             appendMessage(roseRow)
+            // След действия: не спрашивает, а показывает, куда оно легло.
+            if (card != null) {
+                val cardRow = withContext(Dispatchers.IO) {
+                    chat.insert(
+                        fromUser = false,
+                        text = card.label,
+                        kind = "action",
+                        payload = card.encode(),
+                    )
+                }
+                appendMessage(cardRow)
+            }
             speak(shown)
         }
     }
@@ -3779,8 +3814,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         const val ACTION_NOTE: String =
             "Человек только что попросил действие, и приложение его уже выполнило " +
                 "(или честно не смогло). Ниже факт. Скажи об этом одной короткой живой " +
-                "фразой, до 12 слов, в своём характере. Не выдумывай подробностей, " +
-                "не давай инструкций и не предлагай команд."
+                "фразой, до 12 слов, в своём характере. Выбери свой угол: сухой факт, " +
+                "лёгкая эмоция или короткий подкол — и не превращай это в отчёт. " +
+                "Не выдумывай подробностей, не давай инструкций и не предлагай команд."
 
         /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
         val IMAGE_JUNK = listOf(
