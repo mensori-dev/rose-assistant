@@ -6,16 +6,9 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import com.k2fsa.sherpa.onnx.EndpointConfig
-import com.k2fsa.sherpa.onnx.EndpointRule
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
-import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
-import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.rose.assistant.CrashLog
-import java.io.File
 import kotlin.math.sqrt
 
 /**
@@ -79,8 +72,9 @@ class OfflineSpeech(
     private fun loop() {
         var rec: AudioRecord? = null
         var stream: OnlineStream? = null
+        var lockedByAsr = false
         try {
-            val recognizer = ensureRecognizer()
+            val recognizer = AsrEngine.recognizer(context)
             if (recognizer == null) {
                 main.post {
                     onError("Не поднялась модель распознавания.")
@@ -88,6 +82,10 @@ class OfflineSpeech(
                 }
                 return
             }
+            // Модель одна на процесс: пока идёт диктовка, проверка слова
+            // «Роза» не должна декодировать параллельно.
+            AsrEngine.lock()
+            lockedByAsr = true
 
             val minBuffer = AudioRecord.getMinBufferSize(
                 16000,
@@ -194,6 +192,7 @@ class OfflineSpeech(
             record = null
             running = false
             MicArbiter.release(MicArbiter.Owner.ASR)
+            if (lockedByAsr) AsrEngine.unlock()
             try {
                 rec?.stop()
             } catch (_: Throwable) {
@@ -211,46 +210,6 @@ class OfflineSpeech(
                 onFinished()
             }
         }
-    }
-
-    private fun ensureRecognizer(): OnlineRecognizer? {
-        recognizer?.let { return it }
-        val dir = VoiceFiles.asrDir(context)
-        val config = OnlineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(
-                    encoder = File(dir, VoiceFiles.ASR_ENCODER).absolutePath,
-                    decoder = File(dir, VoiceFiles.ASR_DECODER).absolutePath,
-                    joiner = File(dir, VoiceFiles.ASR_JOINER).absolutePath,
-                ),
-                tokens = File(dir, "tokens.txt").absolutePath,
-                numThreads = 2,
-                modelType = "zipformer2",
-            ),
-            endpointConfig = EndpointConfig(
-                // Пять секунд ждём, пока человек начнёт говорить.
-                rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 5.0f, minUtteranceLength = 0f),
-                // После речи даём договорить: две секунды тишины и финализируем.
-                rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = 2.0f, minUtteranceLength = 0f),
-                rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0f, minUtteranceLength = 30f),
-            ),
-            enableEndpoint = true,
-        )
-        return try {
-            OnlineRecognizer(config = config).also {
-                recognizer = it
-                CrashLog.write("asr", "recognizer ready")
-            }
-        } catch (t: Throwable) {
-            CrashLog.write("asr", "init failed: $t")
-            null
-        }
-    }
-
-    private companion object {
-        /** Модель грузится не мгновенно: держим её на процесс, а не на экран. */
-        @Volatile private var recognizer: OnlineRecognizer? = null
     }
 }
 

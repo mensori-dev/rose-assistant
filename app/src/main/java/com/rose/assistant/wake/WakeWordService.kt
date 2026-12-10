@@ -211,16 +211,41 @@ class WakeWordService : Service() {
             rec.startRecording()
             CrashLog.write("wake", "mic on")
             val stream = spotter.createStream("")
+            val verifier = WakeVerifier(this@WakeWordService)
             val buffer = ShortArray(1600)
+            // Диагностика микрофона: если уровень всё время ноль, дело не в
+            // детекторе, а в том, что Android не отдаёт звук. Строку уберём,
+            // когда слово заработает.
+            var levelSum = 0.0
+            var levelPeak = 0
+            var levelBuffers = 0
+            var lastLevelAt = System.currentTimeMillis()
+            var lastHeard = ""
             try {
                 while (running) {
                     val count = rec.read(buffer, 0, buffer.size)
                     if (count <= 0) continue
+                    var chunk = 0.0
+                    for (index in 0 until count) {
+                        val value = buffer[index].toDouble()
+                        chunk += value * value
+                    }
+                    val rms = kotlin.math.sqrt(chunk / count)
+                    levelSum += rms
+                    levelBuffers++
+                    if (rms > levelPeak) levelPeak = rms.toInt()
                     val samples = FloatArray(count) { buffer[it] / 32768f }
                     stream.acceptWaveform(samples, 16000)
                     while (spotter.isReady(stream)) {
                         spotter.decode(stream)
                         val result = spotter.getResult(stream)
+                        // Диагностика: показываем, какими токенами модель слышит
+                        // речь. По этой строке видно, какую форму слова прописать.
+                        val heard = result.tokens.joinToString(" ")
+                        if (heard.isNotEmpty() && heard != lastHeard) {
+                            lastHeard = heard
+                            CrashLog.write("wake", "heard: $heard")
+                        }
                         if (result.keyword.isNotEmpty()) {
                             spotter.reset(stream)
                             val now = System.currentTimeMillis()
@@ -231,6 +256,26 @@ class WakeWordService : Service() {
                             }
                             break
                         }
+                    }
+                    val now = System.currentTimeMillis()
+                    // Русская проверка имени: английский детектор служит только
+                    // дешёвым предфильтром, а последнее слово за распознаванием.
+                    val heard = verifier.feed(buffer, count)
+                    if (heard != null && WakeWords.matches(heard)) {
+                        if (now - lastTriggerAt > 4000) {
+                            lastTriggerAt = now
+                            CrashLog.write("wake", "keyword (asr): «${heard.take(60)}»")
+                            verifier.reset()
+                            onWake()
+                        }
+                    }
+                    if (now - lastLevelAt >= LEVEL_LOG_MS) {
+                        val avg = if (levelBuffers > 0) (levelSum / levelBuffers).toInt() else 0
+                        CrashLog.write("wake", "mic level avg=$avg peak=$levelPeak")
+                        levelSum = 0.0
+                        levelPeak = 0
+                        levelBuffers = 0
+                        lastLevelAt = now
                     }
                 }
             } catch (t: Throwable) {
@@ -253,11 +298,17 @@ class WakeWordService : Service() {
         spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
-        // Варианты «Роуз». Проверяем, что каждый токен реально есть в tokens.txt:
+        // Варианты слова. Проверяем, что каждый токен реально есть в tokens.txt:
         // иначе нативная часть молча выбросит слово.
-        // Короткие «▁RO S» и «▁RO Z» убраны: на лекции они ловили чужие слова
-        // вроде «рос», «раз», «рост». Остались полные «роуз» и медленный вариант.
-        val candidates = listOf("\u2581RO SE", "\u2581RO S E")
+        // Английская модель плохо слышит русское «Роуз», поэтому на время
+        // проверки добавляем короткие формы. В Э2 их заменит русская ASR-
+        // проверка: детектор будет только предфильтром, а не финальным судьёй.
+        val candidates = listOf(
+            "\u2581RO SE",
+            "\u2581RO S E",
+            "\u2581RO S",
+            "\u2581RO Z",
+        )
         val known = runCatching {
             File(modelDir, "tokens.txt").readLines(Charsets.UTF_8)
                 .mapNotNull { line -> line.substringBefore(' ').takeIf { it.isNotBlank() } }
@@ -285,10 +336,10 @@ class WakeWordService : Service() {
                 modelType = "zipformer2",
             ),
             keywordsFile = keywords.absolutePath,
-            // Одно слово «роуз» на две слоговые части: порог держим мягким,
-            // чтобы не пропускать тихую речь, а лишние варианты уже отсечены.
+            // Пока проверяем слышимость: держим порог низким, чтобы увидеть,
+            // какие слова вообще долетают. В Э2 лишние отсечёт русская проверка.
             keywordsScore = 1.5f,
-            keywordsThreshold = 0.25f,
+            keywordsThreshold = 0.10f,
             numTrailingBlanks = 1,
         )
 
@@ -360,6 +411,8 @@ class WakeWordService : Service() {
         private const val NOTIFICATION_ID = 7311
         private const val ALERT_ID = 7312
         private const val EXTRA_QUIET = "quiet"
+        /** Как часто писать в лог уровень микрофона при диагностике. */
+        private const val LEVEL_LOG_MS = 10_000L
         /** Не чаще одного напоминания в десять минут: ретраи не спамят. */
         private const val ALERT_PAUSE_MS = 10 * 60_000L
 
