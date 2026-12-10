@@ -22,6 +22,18 @@ class ClockCommandsTest {
     }
 
     @Test
+    fun `порядок слов бывает обратный`() {
+        assertEquals(ClockCommand.Timer(120), ClockCommands.parse("две минуты таймер"))
+    }
+
+    @Test
+    fun `разговор про видео с таймером не перехватывается`() {
+        assertTrue(
+            ClockCommands.parse("посмотрел видео про таймер на 10 минут") is ClockCommand.None,
+        )
+    }
+
+    @Test
     fun `поставь таймер на два часа`() {
         assertEquals(ClockCommand.Timer(7200), ClockCommands.parse("поставь таймер на 2 часа"))
     }

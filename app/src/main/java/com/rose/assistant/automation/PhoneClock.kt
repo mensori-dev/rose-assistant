@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.AlarmClock
 import android.provider.Settings
+import com.rose.assistant.CrashLog
 
 /**
  * Будильники и таймеры отдаём системным часам, а не своим будильникам:
@@ -28,6 +29,9 @@ object PhoneClock {
 
         /** Android не разрешил запуск активности из фона (нет окна поверх). */
         data object Blocked : Result
+
+        /** Система запретила само действие: часы требуют разрешения. */
+        data object Denied : Result
 
         /** Приложение часов ответило ошибкой. */
         data class Failed(val reason: String) : Result
@@ -56,30 +60,37 @@ object PhoneClock {
     }
 
     private fun start(context: Context, intent: Intent): Result {
+        val overlays = Settings.canDrawOverlays(context)
+        val foreground = isForeground(context)
+        CrashLog.write(
+            "clock",
+            "launch ${intent.action}: overlays=$overlays foreground=$foreground " +
+                "sdk=${Build.VERSION.SDK_INT}",
+        )
         // С Android 10 запуск активности из фона молча режется, без исключения.
-        // Без этой проверки мы бы доложили «поставила», а таймера нет.
-        if (!canLaunchFromBackground(context)) return Result.Blocked
+        // Окно поверх (островок) или свой экран на переднем плане снимают запрет.
+        if (!overlays && !foreground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return Result.Blocked
+        }
         return try {
             context.startActivity(intent)
             Result.Ok
         } catch (_: android.content.ActivityNotFoundException) {
+            CrashLog.write("clock", "no clock app for ${intent.action}")
             Result.NoClockApp
-        } catch (_: SecurityException) {
-            Result.Blocked
+        } catch (error: SecurityException) {
+            CrashLog.write("clock", "security: ${error.message}")
+            Result.Denied
         } catch (error: Exception) {
+            CrashLog.write("clock", "fail: $error")
             Result.Failed(error.javaClass.simpleName)
         }
     }
 
-    /**
-     * Окно поверх других приложений (островок) даёт право стартовать чужую
-     * активность из фона. Если его нет, остаёмся честными: откажемся.
-     */
-    private fun canLaunchFromBackground(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
-        if (Settings.canDrawOverlays(context)) return true
+    /** Свой экран на переднем плане тоже даёт право стартовать активность. */
+    private fun isForeground(context: Context): Boolean {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return true
+            ?: return false
         val self = manager.runningAppProcesses
             ?.firstOrNull { it.pid == Process.myPid() }
             ?: return false

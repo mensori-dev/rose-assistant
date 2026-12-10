@@ -44,6 +44,9 @@ object ClockCommands {
         "отмени", "убери", "выключи", "отключи", "останови", "сбрось",
     )
 
+    /** Слова, по которым видно, что про таймер просто разговаривают. */
+    private val TALK = listOf("видео", "видос", "фильм", "расскажи", "как работает", "про ")
+
     fun parse(body: String): ClockCommand {
         val text = body.trim().trim('!', '.', ',', ' ')
         if (text.isBlank()) return ClockCommand.None
@@ -59,7 +62,14 @@ object ClockCommands {
         val timerStart = text.startsWith("таймер") ||
             text.startsWith("засеки") ||
             text.startsWith("отсчитай") ||
-            (text.contains("таймер") && hasAny(text, TIMER_START_VERBS))
+            (text.contains("таймер") && hasAny(text, TIMER_START_VERBS)) ||
+            // Порядок слов бывает любой: «две минуты таймер». Но болтовню про
+            // таймер («видео про таймер на 10 минут») не перехватываем.
+            (
+                text.contains("таймер") &&
+                    TimeParser.parseDuration(text) != null &&
+                    !hasAny(text, TALK)
+                )
         if (timerStart) {
             val seconds = TimeParser.parseDuration(text)
             return if (seconds != null && seconds > 0) {

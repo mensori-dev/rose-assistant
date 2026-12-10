@@ -1733,6 +1733,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         fun answer(text: String) = answerTo(raw, text)
+        // Успех действия подтверждаем живой фразой, а не шаблоном.
+        fun act(fact: String, fallback: String) = sayAction(raw, fact, fallback)
 
         // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
         val cleanBody = body.trim('!', '.', ',', ' ')
@@ -1853,7 +1855,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 is NoteCommand.Add -> {
                     noteStore.insert(command.text)
                     noteRevision++
-                    answer("Записала: ${command.text}.")
+                    act(
+                        fact = "заметка создана: ${command.text}",
+                        fallback = "Записала: ${command.text}.",
+                    )
                 }
 
                 NoteCommand.ListAll -> {
@@ -1971,17 +1976,32 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 ) {
                     PhoneClock.Result.Ok -> {
                         CrashLog.write("cmd", "timer ${command.seconds}s | $cmd")
-                        answer("Таймер на ${TimeParser.durationText(command.seconds)} поставила.")
+                        val size = TimeParser.durationText(command.seconds)
+                        act(
+                            fact = "таймер на $size поставлен",
+                            fallback = "Таймер на $size пошёл.",
+                        )
                     }
 
-                    PhoneClock.Result.NoClockApp ->
-                        answer("На телефоне нет часов, которые умеют таймеры. Поставить не могу.")
+                    PhoneClock.Result.NoClockApp -> act(
+                        fact = "на телефоне нет часов, которые умеют таймеры, поставить не вышло",
+                        fallback = "На телефоне нет часов, таймер не поставить.",
+                    )
 
-                    PhoneClock.Result.Blocked ->
-                        answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
+                    PhoneClock.Result.Blocked -> act(
+                        fact = "Android не дал открыть часы из фона, таймер не поставлен",
+                        fallback = "Не дала система открыть часы из фона. Открой Rose и повтори.",
+                    )
 
-                    is PhoneClock.Result.Failed ->
-                        answer("Часы не ответили (${result.reason}), таймер не поставлен.")
+                    PhoneClock.Result.Denied -> act(
+                        fact = "телефон не разрешил поставить таймер в часах",
+                        fallback = "Телефон не разрешил таймер в часах.",
+                    )
+
+                    is PhoneClock.Result.Failed -> act(
+                        fact = "часы ответили ошибкой ${result.reason}, таймер не поставлен",
+                        fallback = "Часы не ответили, таймер не поставлен.",
+                    )
                 }
                 return true
             }
@@ -2002,21 +2022,34 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 ) {
                     PhoneClock.Result.Ok -> {
                         CrashLog.write("cmd", "alarm ${command.hour}:${command.minute} | $cmd")
-                        answer(
-                            "Будильник на " +
-                                TimeParser.clockText(ClockTime(command.hour, command.minute)) +
-                                " поставила.",
+                        val at = TimeParser.clockText(
+                            ClockTime(command.hour, command.minute),
+                        )
+                        act(
+                            fact = "будильник на $at поставлен",
+                            fallback = "Будильник на $at.",
                         )
                     }
 
-                    PhoneClock.Result.NoClockApp ->
-                        answer("На телефоне нет часов, которые умеют будильники. Поставить не могу.")
+                    PhoneClock.Result.NoClockApp -> act(
+                        fact = "на телефоне нет часов, которые умеют будильники, поставить не вышло",
+                        fallback = "На телефоне нет часов, будильник не поставить.",
+                    )
 
-                    PhoneClock.Result.Blocked ->
-                        answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
+                    PhoneClock.Result.Blocked -> act(
+                        fact = "Android не дал открыть часы из фона, будильник не поставлен",
+                        fallback = "Не дала система открыть часы из фона. Открой Rose и повтори.",
+                    )
 
-                    is PhoneClock.Result.Failed ->
-                        answer("Часы не ответили (${result.reason}), будильник не поставлен.")
+                    PhoneClock.Result.Denied -> act(
+                        fact = "телефон не разрешил поставить будильник в часах",
+                        fallback = "Телефон не разрешил будильник в часах.",
+                    )
+
+                    is PhoneClock.Result.Failed -> act(
+                        fact = "часы ответили ошибкой ${result.reason}, будильник не поставлен",
+                        fallback = "Часы не ответили, будильник не поставлен.",
+                    )
                 }
                 return true
             }
@@ -2058,7 +2091,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 store.byId(id)?.let { ReminderScheduler.schedule(getApplication(), it, store) }
                 reminderRevision++
                 CrashLog.write("cmd", "reminder ${parsed.task} @ ${parsed.at} | $cmd")
-                answer("Напомню ${TimeParser.describe(parsed.at, parsed.repeat)}: ${parsed.task}.")
+                val whenText = TimeParser.describe(parsed.at, parsed.repeat)
+                act(
+                    fact = "напоминание создано: $whenText, «${parsed.task}»",
+                    fallback = "Запомнила: $whenText — ${parsed.task}.",
+                )
             }
             return true
         }
@@ -3127,6 +3164,49 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Действие уже выполнено (таймер, будильник, напоминание, заметка). Фразу
+     * про него Rose говорит сама, чтобы подтверждение не звучало как
+     * автоответчик. Если модели нет или она тормозит, остаётся живой запасной
+     * вариант, и человек всё равно слышит ответ сразу после паузы.
+     */
+    private fun sayAction(raw: String, fact: String, fallback: String) {
+        replyJob?.cancel()
+        replyJob = viewModelScope.launch {
+            status = RoseStatus.THINKING
+            val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
+            appendMessage(userRow)
+            val phrased = if (settings.isConfigured) {
+                try {
+                    client.complete(
+                        settings = settings.copy(
+                            personality = settings.personality + "\n\n" + ACTION_NOTE,
+                        ),
+                        history = listOf(ChatMessage(role = "user", content = "Факт: $fact")),
+                        sessionId = goSessionId,
+                        capabilities = null,
+                        maxTokens = 60,
+                        timeoutMs = 6_000,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val shown = phrased
+                ?.let { cleanReply(it) }
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it.length <= 240 && !looksLikeDenial(it) }
+                ?: fallback
+            val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = shown) }
+            appendMessage(roseRow)
+            speak(shown)
+        }
+    }
+
+    /**
      * Команды глаз и рук. Все идут через службу доступности: сначала проверяем,
      * что доступ выдан, потом действие, потом ответ в ленту и голосом.
      */
@@ -3671,6 +3751,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 "действие, не выдумывай, что уже сделала: действия на паузе до " +
                 "чёткой просьбы. Личное (память, дневник, факты, напоминания) сама " +
                 "не поднимай."
+
+        /** Действие уже выполнено приложением: Rose говорит о нём своими словами. */
+        const val ACTION_NOTE: String =
+            "Человек только что попросил действие, и приложение его уже выполнило " +
+                "(или честно не смогло). Ниже факт. Скажи об этом одной короткой живой " +
+                "фразой, до 12 слов, в своём характере. Не выдумывай подробностей, " +
+                "не давай инструкций и не предлагай команд."
 
         /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
         val IMAGE_JUNK = listOf(

@@ -201,7 +201,7 @@ class WakeWordService : Service() {
                         if (result.keyword.isNotEmpty()) {
                             spotter.reset(stream)
                             val now = System.currentTimeMillis()
-                            if (now - lastTriggerAt > 2500) {
+                            if (now - lastTriggerAt > 4000) {
                                 lastTriggerAt = now
                                 CrashLog.write("wake", "keyword: ${result.keyword}")
                                 onWake()
@@ -230,9 +230,11 @@ class WakeWordService : Service() {
         spotter?.let { return it }
         val modelDir = VoiceFiles.kwsDir(this)
         val keywords = File(filesDir, "wake-keywords.txt")
-        // Варианты «Роуз», «Роз», «Рос». Проверяем, что каждый токен реально
-        // есть в tokens.txt: иначе нативная часть молча выбросит слово.
-        val candidates = listOf("\u2581RO SE", "\u2581RO Z", "\u2581RO S")
+        // Варианты «Роуз». Проверяем, что каждый токен реально есть в tokens.txt:
+        // иначе нативная часть молча выбросит слово.
+        // Короткие «▁RO S» и «▁RO Z» убраны: на лекции они ловили чужие слова
+        // вроде «рос», «раз», «рост». Остались полные «роуз» и медленный вариант.
+        val candidates = listOf("\u2581RO SE", "\u2581RO S E")
         val known = runCatching {
             File(modelDir, "tokens.txt").readLines(Charsets.UTF_8)
                 .mapNotNull { line -> line.substringBefore(' ').takeIf { it.isNotBlank() } }
@@ -260,8 +262,10 @@ class WakeWordService : Service() {
                 modelType = "zipformer2",
             ),
             keywordsFile = keywords.absolutePath,
+            // Одно слово «роуз» на две слоговые части: порог держим мягким,
+            // чтобы не пропускать тихую речь, а лишние варианты уже отсечены.
             keywordsScore = 1.5f,
-            keywordsThreshold = 0.20f,
+            keywordsThreshold = 0.25f,
             numTrailingBlanks = 1,
         )
 

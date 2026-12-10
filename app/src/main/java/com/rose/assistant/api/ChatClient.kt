@@ -46,6 +46,9 @@ class ChatClient {
         visionFallback: String? = null,
         /** Позвали, когда за картинку отвечает уже другая модель. */
         onModelSwitched: ((String) -> Unit)? = null,
+        /** Короткие служебные фразы не должны стоить как полный ответ. */
+        maxTokens: Int = 1000,
+        timeoutMs: Int = 90_000,
     ): String = withContext(Dispatchers.IO) {
         // Один и тот же срез истории: и для проверки картинок, и для запроса.
         val recent = history.takeLast(24)
@@ -75,6 +78,8 @@ class ChatClient {
                 recent = recent,
                 sessionId = sessionId,
                 capabilities = capabilities,
+                maxTokens = maxTokens,
+                timeoutMs = timeoutMs,
             )
         } catch (e: BlindImageException) {
             if (switched || fallback == null) throw e
@@ -87,6 +92,8 @@ class ChatClient {
                 recent = recent,
                 sessionId = sessionId,
                 capabilities = capabilities,
+                maxTokens = maxTokens,
+                timeoutMs = timeoutMs,
             )
         }
     }
@@ -96,6 +103,8 @@ class ChatClient {
         recent: List<ChatMessage>,
         sessionId: String?,
         capabilities: String?,
+        maxTokens: Int = 1000,
+        timeoutMs: Int = 90_000,
     ): String {
         val rawUrl = settings.apiUrl.trim().trimEnd('/')
         if (!rawUrl.startsWith("https://")) {
@@ -112,7 +121,7 @@ class ChatClient {
         val body = JSONObject().apply {
             put("model", settings.model)
             put("temperature", 0.8)
-            put("max_tokens", 1000)
+            put("max_tokens", maxTokens)
             // GLM на z.ai по умолчанию "думает" перед ответом: для голосового
             // ассистента это лишние секунды и токены, поэтому глушим.
             if (endpoint.contains("z.ai")) {
@@ -180,8 +189,8 @@ class ChatClient {
 
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 90_000
+            connectTimeout = 10_000
+            readTimeout = timeoutMs
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Authorization", "Bearer ${settings.apiKey.trim()}")
