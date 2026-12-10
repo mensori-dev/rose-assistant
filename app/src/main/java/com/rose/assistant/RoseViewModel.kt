@@ -62,6 +62,9 @@ import com.rose.assistant.data.memory.EpisodeStore
 import com.rose.assistant.data.memory.GreetingBuilder
 import com.rose.assistant.data.memory.MemoryContext
 import com.rose.assistant.data.memory.MemorySync
+import com.rose.assistant.data.reminders.ClockCommand
+import com.rose.assistant.data.reminders.ClockCommands
+import com.rose.assistant.data.reminders.ClockTime
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.data.reminders.TimeParser
@@ -1916,34 +1919,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
 
-        // Начинаем таймер только по явной просьбе: слово «таймер» в обычной
-        // болтовне («смотрел видос про таймер») не должно перехватывать разговор.
-        val timerCancel = (body.startsWith("отмени") || body.startsWith("убери") ||
-            body.startsWith("выключи") || body.startsWith("останови") ||
-            body.startsWith("сбрось")) && body.contains("таймер")
-        val timerStart = body.startsWith("таймер") ||
-            (body.contains("таймер") && listOf(
-                "поставь", "заведи", "запусти", "включи", "создай", "надо", "нужен", "нужно",
-            ).any { body.contains(it) })
-        val timerLike = timerStart || timerCancel ||
-            body.startsWith("засеки") || body.startsWith("отсчитай") ||
-            // «разбуди через 20 минут» — это таймер, а не будильник на время.
-            (body.startsWith("разбуди") && TimeParser.parseClock(cmd) == null &&
-                TimeParser.parseDuration(cmd) != null)
-        if (timerLike) {
-            if (timerCancel) {
-                answer("Таймер живёт в часах, оттуда я его не вижу. Гаси там.")
-                return true
-            }
-            val seconds = TimeParser.parseDuration(cmd)
-            if (seconds == null || seconds <= 0) {
-                CrashLog.write("cmd", "timer: время не разобрано | $cmd")
-                answer("На сколько? Скажи время, и поставлю.")
-            } else {
-                when (val result = PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
+        // Часы разбирает отдельный чистый класс: его поведение покрыто тестами,
+        // а здесь только выполнение и честный ответ по факту.
+        when (val command = ClockCommands.parse(body)) {
+            is ClockCommand.Timer -> {
+                when (
+                    val result = PhoneClock.setTimer(
+                        getApplication(),
+                        command.seconds,
+                        "Rose",
+                    )
+                ) {
                     PhoneClock.Result.Ok -> {
-                        CrashLog.write("cmd", "timer ${seconds}s | $cmd")
-                        answer("Таймер на ${TimeParser.durationText(seconds)} поставила.")
+                        CrashLog.write("cmd", "timer ${command.seconds}s | $cmd")
+                        answer("Таймер на ${TimeParser.durationText(command.seconds)} поставила.")
                     }
 
                     PhoneClock.Result.NoClockApp ->
@@ -1955,52 +1944,30 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     is PhoneClock.Result.Failed ->
                         answer("Часы не ответили (${result.reason}), таймер не поставлен.")
                 }
+                return true
             }
-            return true
-        }
 
-        val alarmLike = body.startsWith("разбуди") ||
-            (body.contains("будильник") &&
-                listOf("поставь", "заведи", "включи", "создай", "установи", "разбуди")
-                    .any { body.contains(it) })
-        if (alarmLike) {
-            val clock = TimeParser.parseClock(cmd)
-            if (clock == null) {
-                // Без времени, но с длительностью — значит человек просит разбудить
-                // не «в 7», а через N минут. Это таймер, и он честно ставится.
-                val seconds = TimeParser.parseDuration(cmd)
-                if (seconds != null && seconds > 0) {
-                    when (val result = PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
-                        PhoneClock.Result.Ok -> {
-                            CrashLog.write("cmd", "timer ${seconds}s (разбуди через) | $cmd")
-                            answer("Разбужу через ${TimeParser.durationText(seconds)}, таймер пошёл.")
-                        }
+            ClockCommand.TimerCancel -> {
+                answer("Таймер живёт в часах, оттуда я его не вижу. Гаси там.")
+                return true
+            }
 
-                        PhoneClock.Result.NoClockApp ->
-                            answer("На телефоне нет часов, которые умеют таймеры. Разбудить не смогу.")
-
-                        PhoneClock.Result.Blocked ->
-                            answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
-
-                        is PhoneClock.Result.Failed ->
-                            answer("Часы не ответили (${result.reason}), таймер не поставлен.")
-                    }
-                } else {
-                    CrashLog.write("cmd", "alarm: время не разобрано | $cmd")
-                    answer("Во сколько? Скажи время, и поставлю.")
-                }
-            } else {
+            is ClockCommand.Alarm -> {
                 when (
                     val result = PhoneClock.setAlarm(
                         getApplication(),
-                        clock.hour,
-                        clock.minute,
+                        command.hour,
+                        command.minute,
                         "Rose",
                     )
                 ) {
                     PhoneClock.Result.Ok -> {
-                        CrashLog.write("cmd", "alarm ${clock.hour}:${clock.minute} | $cmd")
-                        answer("Будильник на ${TimeParser.clockText(clock)} поставила.")
+                        CrashLog.write("cmd", "alarm ${command.hour}:${command.minute} | $cmd")
+                        answer(
+                            "Будильник на " +
+                                TimeParser.clockText(ClockTime(command.hour, command.minute)) +
+                                " поставила.",
+                        )
                     }
 
                     PhoneClock.Result.NoClockApp ->
@@ -2012,14 +1979,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     is PhoneClock.Result.Failed ->
                         answer("Часы не ответили (${result.reason}), будильник не поставлен.")
                 }
+                return true
             }
-            return true
-        }
-        if (body.contains("будильник") &&
-            (body.startsWith("выключи") || body.startsWith("отключи") || body.startsWith("убери"))
-        ) {
-            answer("Будильники я вижу только через часы. Хочешь, открою их?")
-            return true
+
+            ClockCommand.AlarmCancel -> {
+                answer("Будильники я вижу только через часы. Хочешь, открою их?")
+                return true
+            }
+
+            is ClockCommand.MissingTime -> {
+                CrashLog.write("cmd", "clock: время не разобрано | $cmd")
+                answer(
+                    if (command.kind == ClockCommand.Kind.TIMER) {
+                        "На сколько? Скажи время, и поставлю."
+                    } else {
+                        "Во сколько? Скажи время, и поставлю."
+                    },
+                )
+                return true
+            }
+
+            ClockCommand.None -> Unit
         }
 
         val reminderLike = Regex(
