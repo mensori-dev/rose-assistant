@@ -188,6 +188,27 @@ data class WatchReport(
     }
 }
 
+/**
+ * Экранный проход возвращает либо полезную заметку, либо служебный провал
+ * («экран не читается», «застряла»). Провал — не новость: иначе обход
+ * каждые полчаса пишет в чат одно и то же и превращается в трещотку.
+ */
+object WatchNotes {
+
+    private val FAILURES = listOf(
+        "экран не читается", "застряла", "остановилась", "не смогла",
+        "не получилось", "не удалось", "сначала заполни", "модель не возвращает",
+        "не указано", "полный проход", "нет доступа", "экран пуст",
+    )
+
+    fun isNews(text: String?): Boolean {
+        val clean = text?.trim().orEmpty()
+        if (clean.length < 24) return false
+        val lower = clean.lowercase(Locale.ROOT)
+        return FAILURES.none { lower.startsWith(it) }
+    }
+}
+
 /** Арифметика расписания: окно дня и шаг от его начала, без дрейфа. */
 object ScenarioSchedule {
 

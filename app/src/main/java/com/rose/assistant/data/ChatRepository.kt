@@ -40,8 +40,13 @@ class ChatRepository(context: Context) {
         }
     }
 
-    /** Сообщения с отметки времени: для дневника по дням. */
-    fun loadSince(from: Long, limit: Int = 1500): List<ChatRow> {
+    /** Последнее сообщение: нужно, чтобы не писать в чат одно и то же дважды. */
+    fun last(): ChatRow? = db.readableDatabase.rawQuery(
+        "SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1",
+        null,
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.toRow() else null }
+
+    /** Сообщения с отметки времени: для дневника по дням. */    fun loadSince(from: Long, limit: Int = 1500): List<ChatRow> {
         db.readableDatabase.rawQuery(
             "SELECT * FROM chat_messages WHERE created_at >= ? ORDER BY id ASC LIMIT ?",
             arrayOf(from.toString(), limit.toString()),

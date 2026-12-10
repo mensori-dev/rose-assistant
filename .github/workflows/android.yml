@@ -31,6 +31,10 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --console=plain
 
+      # Тесты раньше не гонялись в CI: красная логика уезжала в APK молча.
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

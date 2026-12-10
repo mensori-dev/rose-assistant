@@ -65,10 +65,12 @@ class ScenarioService : Service() {
             } catch (e: Exception) {
                 CrashLog.write("watch", "обход $id: $e")
                 runCatching {
-                    ChatRepository(this@ScenarioService).insert(
-                        fromUser = false,
-                        text = "Обход не получился: ${e.message ?: "неизвестная ошибка"}.",
-                    )
+                    val chat = ChatRepository(this@ScenarioService)
+                    val text = "Обход не получился: ${e.message ?: "неизвестная ошибка"}."
+                    // Одна и та же ошибка каждые полчаса — это шум, а не помощь.
+                    if (chat.last()?.text != text) {
+                        chat.insert(fromUser = false, text = text)
+                    }
                 }
             } finally {
                 running -= id
@@ -131,7 +133,7 @@ class ScenarioService : Service() {
                         if (error is CancellationException) throw error
                         "Полный проход не получился: ${error.message ?: "ошибка"}"
                     }
-                    report = report.copy(deepNote = agentResult)
+                    report = report.copy(deepNote = agentResult.takeIf { WatchNotes.isNews(it) })
                     lastResult = report.short()
                 }
             }
