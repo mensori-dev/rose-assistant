@@ -40,6 +40,7 @@ import com.rose.assistant.automation.ScenarioScheduler
 import com.rose.assistant.automation.ScenarioStore
 import com.rose.assistant.automation.ScenarioRunner
 import com.rose.assistant.data.ActionCard
+import com.rose.assistant.data.ActionStyle
 import com.rose.assistant.data.AttachmentKind
 import com.rose.assistant.data.AttachmentStore
 import com.rose.assistant.data.ChatAttachment
@@ -1581,7 +1582,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     sayAction(
                         raw = clean,
                         fact = "поручение записано: «${errand.title}», напомнить в месте «$place»",
-                        fallback = "Запомнила: ${errand.title}. Напомню, когда будешь рядом.",
+                        fallbacks = listOf(
+                            "Поняла. Напомню, когда будешь рядом.",
+                            "Держу в голове. Скажу, когда окажешься рядом.",
+                            "Запомнила, напомню в $place.",
+                            "Хорошо, напомню в $place.",
+                            "Пусть будет. Напомню, как подойдёшь.",
+                        ),
                     )
                     return
                 }
@@ -1811,7 +1818,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         fun answer(text: String) = answerTo(raw, text)
         // Успех действия подтверждаем живой фразой, а не шаблоном.
         fun act(fact: String, fallback: String, card: ActionCard? = null) =
-            sayAction(raw, fact, fallback, card)
+            sayAction(raw, fact, listOf(fallback), card)
+
+        fun act(fact: String, fallbacks: List<String>, card: ActionCard? = null) =
+            sayAction(raw, fact, fallbacks, card)
 
         // Память между сессиями: «забудь всё» и «что ты помнишь» не отдаём модели.
         val cleanBody = body.trim('!', '.', ',', ' ')
@@ -1938,7 +1948,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     act(
                         fact = "заметка создана: ${command.text}",
-                        fallback = "Записала: ${command.text}.",
+                        fallbacks = listOf(
+                            "${command.text}. Записала.",
+                            "Записала, не забуду: ${command.text}.",
+                            "${command.text} — пусть висит в заметках.",
+                            "Внесла: ${command.text}.",
+                            "${command.text}. Держи в списке.",
+                        ),
                         card = ActionCard(
                             type = "note",
                             label = "Заметка: ${command.text.take(40)}",
@@ -2065,7 +2081,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         val size = TimeParser.durationText(command.seconds)
                         act(
                             fact = "таймер на $size поставлен",
-                            fallback = "Таймер на $size пошёл.",
+                            fallbacks = listOf(
+                                "Тикает: $size.",
+                                "Поставила на $size.",
+                                "$size пошли. Не прощёлкай.",
+                                "Таймер на $size пошёл.",
+                                "Отсчитываю $size.",
+                                "$size. Время пошло.",
+                            ),
                             card = ActionCard(
                                 type = "timer",
                                 label = "Таймер $size",
@@ -2118,7 +2141,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         act(
                             fact = "будильник на $at поставлен",
-                            fallback = "Будильник на $at.",
+                            fallbacks = listOf(
+                                "Разбужу в $at.",
+                                "На $at. Попробуй не проспать.",
+                                "Будильник на $at стоит.",
+                                "$at — подъём.",
+                                "В $at растолкаю.",
+                                "Ставлю на $at. Слышала, как ты спишь.",
+                            ),
                             card = ActionCard(
                                 type = "alarm",
                                 label = "Будильник на $at",
@@ -2190,7 +2220,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 val whenText = TimeParser.describe(parsed.at, parsed.repeat)
                 act(
                     fact = "напоминание создано: $whenText, «${parsed.task}»",
-                    fallback = "Запомнила: $whenText — ${parsed.task}.",
+                    fallbacks = listOf(
+                        "Напомню $whenText: ${parsed.task}.",
+                        "${parsed.task} — напомню $whenText.",
+                        "$whenText напомню про ${parsed.task}.",
+                        "Запомнила. $whenText скажу про ${parsed.task}.",
+                        "Напомню $whenText, не отвертишься: ${parsed.task}.",
+                    ),
                     card = ActionCard(
                         type = "reminder",
                         label = "Напоминание: ${parsed.task.take(40)}",
@@ -2726,7 +2762,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Чистим разметку и английский отказ читать картинку. */
     private fun cleanReply(text: String): String {
-        val clean = stripMarkdown(text)
+        val clean = ActionStyle.feminize(stripMarkdown(text))
         val lower = clean.lowercase(Locale.ROOT)
         if (clean.length < 300 && IMAGE_JUNK.any { lower.contains(it) }) {
             return "Эта модель не видит картинки. Выбери в настройках модель с пометкой " +
@@ -3272,38 +3308,65 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * автоответчик. Если модели нет или она тормозит, остаётся живой запасной
      * вариант, и человек всё равно слышит ответ сразу после паузы.
      */
-    private fun sayAction(raw: String, fact: String, fallback: String, card: ActionCard? = null) {
+    private fun sayAction(
+        raw: String,
+        fact: String,
+        fallbacks: List<String>,
+        card: ActionCard? = null,
+    ) {
         replyJob?.cancel()
         replyJob = viewModelScope.launch {
             status = RoseStatus.THINKING
+            val app = getApplication<Application>()
             val userRow = withContext(Dispatchers.IO) { chat.insert(fromUser = true, text = raw) }
             appendMessage(userRow)
+            // Прошлые формулировки подсказываем модели: она не должна повторяться.
+            val recent = ActionStyle.recent(app)
+            var failure: String? = null
             val phrased = if (settings.isConfigured) {
                 try {
                     client.complete(
                         settings = settings.copy(
-                            personality = settings.personality + "\n\n" + ACTION_NOTE,
+                            personality = settings.personality + "\n\n" + ACTION_NOTE +
+                                actionRepeatNote(recent),
                         ),
                         history = listOf(ChatMessage(role = "user", content = "Факт: $fact")),
                         sessionId = goSessionId,
                         capabilities = null,
-                        maxTokens = 60,
-                        timeoutMs = 6_000,
-                        temperature = 0.95,
+                        maxTokens = 80,
+                        timeoutMs = 8_000,
+                        temperature = 1.0,
                     )
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    failure = e.javaClass.simpleName
                     null
                 }
             } else {
+                failure = "нет API"
                 null
             }
-            val shown = phrased
-                ?.let { cleanReply(it) }
-                ?.trim()
-                ?.takeIf { it.isNotBlank() && it.length <= 240 && !looksLikeDenial(it) }
-                ?: fallback
+            val cleaned = phrased?.let { cleanReply(it) }?.trim()
+            val reject = when {
+                cleaned.isNullOrBlank() -> "пусто"
+                cleaned.length > 240 -> "слишком длинно"
+                looksLikeDenial(cleaned) -> "похоже на отказ"
+                else -> null
+            }
+            val shown = if (reject == null && cleaned != null) {
+                cleaned
+            } else {
+                val picked = ActionStyle.pick(app, fallbacks)
+                // Причина сваливания в запасную фразу должна быть видна в логе,
+                // иначе шаблонность снова вернётся молча.
+                CrashLog.write(
+                    "action",
+                    "запасная фраза ($reject, $failure): ${fact.take(60)} → $picked",
+                )
+                picked
+            }
+            ActionStyle.remember(app, shown)
             val roseRow = withContext(Dispatchers.IO) { chat.insert(fromUser = false, text = shown) }
             appendMessage(roseRow)
             // След действия: не спрашивает, а показывает, куда оно легло.
@@ -3321,6 +3384,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             speak(shown)
         }
     }
+
+    /** Модель не должна повторять то, что Rose говорила в прошлых действиях. */
+    private fun actionRepeatNote(recent: List<String>): String =
+        if (recent.isEmpty()) {
+            ""
+        } else {
+            "\nНе повторяй эти фразы и не начинай так же: " +
+                recent.take(6).joinToString(" | ") + "."
+        }
 
     /**
      * Команды глаз и рук. Все идут через службу доступности: сначала проверяем,
@@ -3874,9 +3946,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         const val ACTION_NOTE: String =
             "Человек только что попросил действие, и приложение его уже выполнило " +
                 "(или честно не смогло). Ниже факт. Скажи об этом одной короткой живой " +
-                "фразой, до 12 слов, в своём характере. Выбери свой угол: сухой факт, " +
-                "лёгкая эмоция или короткий подкол — и не превращай это в отчёт. " +
-                "Не выдумывай подробностей, не давай инструкций и не предлагай команд."
+                "фразой, до 12 слов, от себя, в женском роде. Не начинай с «Запомнила», " +
+                "«Записала», «Готово» и не повторяй мою фразу целиком. Выбери свой угол: " +
+                "сухой факт, лёгкая эмоция или короткий подкол, каждый раз по-новому. " +
+                "Не выдумывай подробностей и не превращай это в отчёт."
 
         /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
         val IMAGE_JUNK = listOf(

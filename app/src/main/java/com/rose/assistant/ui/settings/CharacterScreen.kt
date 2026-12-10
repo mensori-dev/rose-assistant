@@ -86,6 +86,26 @@ fun CharacterScreen(vm: RoseViewModel, onBack: () -> Unit) {
             )
         }
 
+        OutlinedButton(
+            onClick = {
+                personality = com.rose.assistant.data.DEFAULT_PERSONALITY
+                vm.saveSettings(settings.copy(personality = personality))
+                saved = true
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+        ) {
+            Text("Вернуть живой голос Rose")
+        }
+        Text(
+            text = "Если характер снова стал сухим или шаблонным, эта кнопка вернёт " +
+                "живой тон. Твои ручные правки при этом заменятся.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+        )
+
         SectionTitle("Знания о хозяине")
 
         Text(
