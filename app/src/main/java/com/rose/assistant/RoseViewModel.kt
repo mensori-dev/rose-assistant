@@ -76,6 +76,10 @@ import com.rose.assistant.data.notes.Note
 import com.rose.assistant.data.notes.NoteCommand
 import com.rose.assistant.data.notes.NoteCommands
 import com.rose.assistant.data.notes.NoteStore
+import com.rose.assistant.place.ErrandParser
+import com.rose.assistant.place.ErrandStore
+import com.rose.assistant.place.PlaceService
+import com.rose.assistant.place.PlaceState
 import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.schedule.ScheduleClient
 import com.rose.assistant.schedule.ScheduleSnapshot
@@ -951,11 +955,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         )
         // Обстановка: время суток, дорога или игра, усталые короткие реплики.
         val recent = messages.filter { it.fromUser }.takeLast(2).map { it.text.trim().length }
-        parts += MemoryContext.situation(
+        val situation = MemoryContext.situation(
             System.currentTimeMillis(),
             runCatching { RoseEyes.currentPackage() }.getOrNull(),
             recent,
+            runCatching { PlaceState.phrase(getApplication()) }.getOrNull(),
         )
+        CrashLog.write("ctx", "situation: ${situation.take(160)}")
+        parts += situation
         memory.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         threadStore.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         MemoryContext.episodes(episodeStore.recent(3)).takeIf { it.isNotBlank() }?.let {
@@ -969,6 +976,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             NoteStore(app).open().take(3)
         }.getOrDefault(emptyList())
         MemoryContext.notes(notes).takeIf { it.isNotBlank() }?.let { parts += it }
+        // Открытые поручения: Rose знает, что человек собирался сделать.
+        val errands = runCatching { ErrandStore(app).open().take(3) }.getOrDefault(emptyList())
+        if (errands.isNotEmpty()) {
+            parts += "Поручения по месту:\n" + errands.joinToString("\n") {
+                "- ${ErrandParser.placeName(it.category)}: ${it.title}"
+            }
+        }
         if (parts.size > 1) {
             parts += "Это фон о хозяине и прошлых днях. Используй, если уместно, " +
                 "и не пересказывай без вопроса."
@@ -1240,6 +1254,22 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepNotes(enabled: Boolean) {
         settings = settings.copy(keepNotes = enabled)
         store.save(settings)
+    }
+
+    /** Место: служба поднимается только когда человек включил понимание. */
+    fun setPlaceEnabled(enabled: Boolean) {
+        settings = settings.copy(placeEnabled = enabled)
+        store.save(settings)
+        val app = getApplication<Application>()
+        if (enabled) PlaceService.start(app) else PlaceService.stop(app)
+    }
+
+    fun markHome() {
+        PlaceState.markHome(getApplication())
+    }
+
+    fun markWork() {
+        PlaceState.markWork(getApplication())
     }
 
     fun setWakeEnabled(enabled: Boolean) {
@@ -1537,6 +1567,25 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             }
             sendToRose(clean, attachments, unclear = true)
             return
+        }
+        // Поручение по месту: «зайду в аптеку», «надо в банк». Запоминаем и
+        // отвечаем сразу, без похода в модель: дело важнее разговора.
+        if (attachments.isEmpty() && settings.placeEnabled) {
+            val errand = ErrandParser.parse(clean)
+            if (errand != null) {
+                val added = runCatching {
+                    ErrandStore(getApplication()).add(clean, errand.category)
+                }.getOrDefault(false)
+                if (added) {
+                    val place = ErrandParser.placeName(errand.category)
+                    sayAction(
+                        raw = clean,
+                        fact = "поручение записано: «${errand.title}», напомнить в месте «$place»",
+                        fallback = "Запомнила: ${errand.title}. Напомню, когда будешь рядом.",
+                    )
+                    return
+                }
+            }
         }
         // Если приложены фото или файлы, команды вроде «собери партию» не перехватываем.
         if (attachments.isEmpty() && handleCommand(clean)) return

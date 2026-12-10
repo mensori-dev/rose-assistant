@@ -23,6 +23,7 @@ import com.rose.assistant.ui.IslandService
 import com.rose.assistant.ui.RoseApp
 import com.rose.assistant.ui.theme.RoseTheme
 import com.rose.assistant.wake.WakeBootstrap
+import com.rose.assistant.place.PlaceService
 
 class MainActivity : ComponentActivity() {
 
@@ -66,6 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         IslandService.startIfEnabled(this)
+        PlaceService.startIfEnabled(this)
         // Открытое приложение это гарантированный момент для микрофона:
         // если слух срезался после перезагрузки, здесь он поднимется.
         WakeBootstrap.onActivityVisible(this)

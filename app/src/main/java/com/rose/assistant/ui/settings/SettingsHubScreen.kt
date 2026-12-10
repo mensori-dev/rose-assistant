@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
@@ -76,6 +77,7 @@ enum class SettingsSection {
     REMINDERS,
     SCENARIOS,
     EYES,
+    PLACE,
     ISLAND,
     CODE,
     TROUBLE,
@@ -119,6 +121,7 @@ fun SettingsHubScreen(
             SettingsSection.REMINDERS -> RemindersScreen(vm, onBack = toHub)
             SettingsSection.SCENARIOS -> ScenariosScreen(vm, onBack = toHub)
             SettingsSection.EYES -> EyesScreen(vm, onBack = toHub)
+            SettingsSection.PLACE -> PlaceScreen(vm, onBack = toHub)
             SettingsSection.ISLAND -> IslandScreen(vm, onBack = toHub)
             SettingsSection.CODE -> CodeScreen(vm, onBack = toHub)
             SettingsSection.TROUBLE -> TroubleScreen(vm, onBack = toHub)
@@ -144,6 +147,7 @@ private val HUB_ENTRIES = listOf(
     HubEntry("Напоминания", "будильники и таймеры", Icons.Filled.Notifications, SettingsSection.REMINDERS),
     HubEntry("Сценарии", "деловой обход", Icons.Filled.Autorenew, SettingsSection.SCENARIOS),
     HubEntry("Экран и руки", "доступность", Icons.Filled.Visibility, SettingsSection.EYES),
+    HubEntry("Место", "дом, работа, рядом", Icons.Filled.LocationOn, SettingsSection.PLACE),
     HubEntry("Островок и аватар", "маскот поверх приложений", Icons.Filled.Wallpaper, SettingsSection.ISLAND),
     HubEntry("Код на телефоне", "GitHub и APK", Icons.Filled.Code, SettingsSection.CODE),
     HubEntry("Если сломалось", "отправить лог", Icons.Filled.BugReport, SettingsSection.TROUBLE),

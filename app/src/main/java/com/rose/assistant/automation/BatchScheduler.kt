@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.rose.assistant.wake.WakeBootstrap
+import com.rose.assistant.place.PlaceService
 import java.util.Calendar
 
 object BatchScheduler {
@@ -76,6 +77,7 @@ class BootReceiver : BroadcastReceiver() {
                 DigestScheduler.ensureScheduled(context)
                 FollowUpScheduler.ensureScheduled(context)
                 WakeBootstrap.afterBoot(context)
+                PlaceService.startIfEnabled(context)
             }
         }
     }

@@ -71,7 +71,12 @@ object MemoryContext {
      * Обстановка одним абзацем: время суток, дорога или игра, короткие реплики.
      * Нужна, чтобы Rose подстраивала градус и длину, а не читала лекции в дороге.
      */
-    fun situation(now: Long, packageName: String?, recentUserChars: List<Int>): String {
+    fun situation(
+        now: Long,
+        packageName: String?,
+        recentUserChars: List<Int>,
+        place: String? = null,
+    ): String {
         val moment = Instant.ofEpochMilli(now).atZone(zone)
         val hour = moment.hour
         val parts = ArrayList<String>()
@@ -82,6 +87,9 @@ object MemoryContext {
             else -> "вечер"
         }
         val pack = packageName?.lowercase(Locale.ROOT)
+        if (!place.isNullOrBlank()) {
+            parts += "ты $place"
+        }
         if (pack != null && TRAVEL.any { pack.contains(it) }) {
             parts += "человек, похоже, в дороге, отвечай совсем коротко"
         } else if (pack != null && GAMES.any { pack.contains(it) }) {
