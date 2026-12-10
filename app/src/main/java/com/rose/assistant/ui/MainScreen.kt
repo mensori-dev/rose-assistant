@@ -1,4 +1,4 @@
-package com.rose.assistant.ui
+﻿package com.rose.assistant.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -441,7 +442,7 @@ fun MainScreen(
                         }
                     }
 
-                    // Из глубины истории не дёргаем ленту, а предлагаем вернуться.
+                    // з глубины истории не дёргаем ленту, а предлагаем вернуться.
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !atBottom && rows.isNotEmpty(),
                         enter = fadeIn(tween(160)),
@@ -546,21 +547,21 @@ private fun Header(
             }
         }
 
-        val option = modelOption(model)
-        Text(
-            text = buildString {
-                append(model.ifBlank { "модель не выбрана" })
-                if (option?.vision == true) append(" · видит фото")
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-            maxLines = 1,
+        // Кружок с меню модели: как кнопка «ещё» в шапке чата.
+        Box(
             modifier = Modifier
-                .widthIn(max = 130.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onOpenModel)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-        )
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF17171A))
+                .clickable(onClick = onOpenModel),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "⋮",
+                fontSize = 17.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+            )
+        }
     }
 }
 
@@ -626,94 +627,96 @@ private fun Composer(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                        ),
-                        modifier = Modifier.weight(1f),
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 46.dp)
+                            .clip(RoundedCornerShape(23.dp))
+                            .background(Color(0xFF141417))
+                            .padding(start = 2.dp, end = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(start = 8.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box {
-                                IconButton(onClick = { attachMenu = true }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AttachFile,
-                                        contentDescription = "Приложить вложение",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            .copy(alpha = 0.8f),
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = attachMenu,
-                                    onDismissRequest = { attachMenu = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Фото и снимки") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            attachMenu = false
-                                            onAttachImages()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Текст и код") },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Description, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            attachMenu = false
-                                            onAttachFiles()
-                                        },
-                                    )
-                                }
+                        Box {
+                            IconButton(
+                                onClick = { attachMenu = true },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AttachFile,
+                                    contentDescription = "Приложить вложение",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        .copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = onDraftChange,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                maxLines = 4,
-                                keyboardOptions = KeyboardOptions(
-                                    imeAction = ImeAction.Send,
-                                    capitalization = KeyboardCapitalization.Sentences,
-                                ),
-                                keyboardActions = KeyboardActions(onSend = { onSend() }),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 12.dp),
-                                decorationBox = { inner ->
-                                    Box {
-                                        if (draft.isBlank()) {
-                                            Text(
-                                                text = "Напиши Rose…",
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    .copy(alpha = 0.55f),
-                                            )
-                                        }
-                                        inner()
-                                    }
-                                },
-                            )
-                            MicButton(status = status, level = level, onClick = onMicClick)
+                            DropdownMenu(
+                                expanded = attachMenu,
+                                onDismissRequest = { attachMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Фото и снимки") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        attachMenu = false
+                                        onAttachImages()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Текст и код") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Description, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        attachMenu = false
+                                        onAttachFiles()
+                                    },
+                                )
+                            }
                         }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = onDraftChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(RoseBloodSoft),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Send,
+                                capitalization = KeyboardCapitalization.Sentences,
+                            ),
+                            keyboardActions = KeyboardActions(onSend = { onSend() }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 12.dp, bottom = 12.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (draft.isBlank()) {
+                                        Text(
+                                            text = "Сообщение",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                .copy(alpha = 0.55f),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
                     }
 
                     Spacer(Modifier.width(8.dp))
 
-                    SendButton(canSend = canSend, onClick = onSend)
+                    // Одна кнопка: пусто — микрофон, есть текст — отправить.
+                    ComposerAction(
+                        canSend = canSend,
+                        onMicClick = onMicClick,
+                        onSend = onSend,
+                    )
                 }
             }
         }
@@ -894,7 +897,7 @@ private fun ListeningPanel(
 
         Spacer(Modifier.width(8.dp))
 
-        SendButton(canSend = true, onClick = onSend)
+        ComposerAction(canSend = true, onMicClick = onStop, onSend = onSend)
     }
 }
 
@@ -933,56 +936,6 @@ private fun VoiceWave(level: Float, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-private fun MicButton(status: RoseStatus, level: Float, onClick: () -> Unit) {
-    val listening = status == RoseStatus.LISTENING
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
-        label = "micPress",
-    )
-    val power = level.coerceIn(0f, 1f)
-    val levelScale by animateFloatAsState(
-        targetValue = 1f + power * 0.16f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
-        label = "micLevel",
-    )
-    val scale = if (listening) levelScale else pressScale
-    val gradient = if (listening) {
-        Brush.linearGradient(listOf(RoseBloodSoft, RoseBlood))
-    } else {
-        Brush.linearGradient(listOf(Color(0xFF23232B), Color(0xFF17171D)))
-    }
-    val borderAlpha = if (listening) 0.35f + 0.5f * power else 0f
-
-    Box(
-        modifier = Modifier
-            .scale(scale)
-            .size(42.dp)
-            .clip(CircleShape)
-            .background(gradient)
-            .border(
-                width = 1.dp,
-                color = RoseBloodSoft.copy(alpha = borderAlpha),
-                shape = CircleShape,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
-            contentDescription = if (listening) "Остановить и отправить" else "Говорить",
-            tint = if (listening) Color(0xFFFFF1F3) else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
-    }
-}
 
 /** Живая шкала голоса: три столбика скачут от реальной громкости микрофона. */
 @Composable
@@ -1009,45 +962,39 @@ private fun LevelBars(level: Float) {
     }
 }
 
+/** Одна кнопка ввода: пусто — микрофон, есть текст — отправить белым. */
 @Composable
-private fun SendButton(canSend: Boolean, onClick: () -> Unit) {
+private fun ComposerAction(
+    canSend: Boolean,
+    onMicClick: () -> Unit,
+    onSend: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
+        targetValue = if (pressed) 0.9f else 1f,
         animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
-        label = "sendPress",
+        label = "composerAction",
     )
-
-    val background = if (canSend) {
-        Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
-    } else {
-        Brush.linearGradient(
-            listOf(
-                MaterialTheme.colorScheme.surfaceVariant,
-                MaterialTheme.colorScheme.surfaceVariant,
-            ),
-        )
-    }
 
     Box(
         modifier = Modifier
             .scale(scale)
-            .size(52.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(background)
+            .background(if (canSend) Color(0xFFF4F4F6) else Color(0xFF17171A))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = { if (canSend) onClick() },
+                onClick = { if (canSend) onSend() else onMicClick() },
             ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Filled.ArrowUpward,
-            contentDescription = "Отправить",
-            tint = if (canSend) Color(0xFFFFF1F3) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(24.dp),
+            imageVector = if (canSend) Icons.Filled.ArrowUpward else Icons.Filled.Mic,
+            contentDescription = if (canSend) "Отправить" else "Слушать Rose",
+            tint = if (canSend) Color(0xFF111114) else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(21.dp),
         )
     }
 }

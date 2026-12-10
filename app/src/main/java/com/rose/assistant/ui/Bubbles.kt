@@ -1,4 +1,4 @@
-package com.rose.assistant.ui
+﻿package com.rose.assistant.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -60,6 +60,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Пузыри: её — тихий графит, свои — глубокий рубин. Никакого неона. */
+private val IncomingBubble = Color(0xFF1D1D20)
+private val OutgoingBubble = Color(0xFF4A121E)
+private val OnOutgoing = Color(0xFFF7E9EC)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
@@ -95,10 +100,10 @@ fun MessageBubble(
     var pickerOpen by remember(message.id) { mutableStateOf(false) }
     // Внутри группы углы полные, хвостик остаётся только у последнего пузыря.
     val shape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomEnd = if (lastInGroup && fromUser) 6.dp else 18.dp,
-        bottomStart = if (lastInGroup && !fromUser) 6.dp else 18.dp,
+        topStart = 16.dp,
+        topEnd = 16.dp,
+        bottomEnd = if (lastInGroup && fromUser) 5.dp else 16.dp,
+        bottomStart = if (lastInGroup && !fromUser) 5.dp else 16.dp,
     )
 
     Row(
@@ -116,10 +121,12 @@ fun MessageBubble(
                 Spacer(Modifier.height(4.dp))
             }
 
+            // Свои сообщения — глубокий рубин, её — тихий графит. Без градиента
+            // и без неона: цвет говорит, кто это, а не кричит.
             val backgroundModifier = if (fromUser) {
-                Modifier.background(Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep)))
+                Modifier.background(OutgoingBubble)
             } else {
-                Modifier.background(Color(0xFF141418))
+                Modifier.background(IncomingBubble)
             }
 
             Box(
@@ -140,7 +147,7 @@ fun MessageBubble(
                         AttachmentGallery(
                             message = message,
                             fromUser = fromUser,
-                            textColor = if (fromUser) Color(0xFFFFF1F3) else null,
+                            textColor = if (fromUser) OnOutgoing else null,
                         )
                         if (message.text.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
@@ -151,7 +158,7 @@ fun MessageBubble(
                             text = message.text,
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (fromUser) {
-                                Color(0xFFFFF1F3)
+                                OnOutgoing
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
@@ -181,18 +188,25 @@ fun MessageBubble(
     }
 }
 
-/** Разделитель дней: «сегодня», «вчера», потом дата. Тихо, по центру. */
+/** Разделитель дней: тёмная пилюля по центру, как в тг. */
 @Composable
 fun DayDivider(label: String) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-        textAlign = TextAlign.Center,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 2.dp),
-    )
+            .padding(top = 14.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF161618))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+        )
+    }
 }
 
 /**
@@ -214,7 +228,7 @@ private fun MessageMeta(at: Long, fromUser: Boolean, answered: Boolean) {
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (fromUser) {
-                Color(0xFFFFF1F3).copy(alpha = 0.62f)
+                OnOutgoing.copy(alpha = 0.62f)
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             },
@@ -224,7 +238,7 @@ private fun MessageMeta(at: Long, fromUser: Boolean, answered: Boolean) {
             Text(
                 text = if (answered) "✓✓" else "✓",
                 fontSize = 11.sp,
-                color = Color(0xFFFFF1F3).copy(alpha = if (answered) 0.9f else 0.5f),
+                color = OnOutgoing.copy(alpha = if (answered) 0.9f else 0.5f),
             )
         }
     }
@@ -375,7 +389,7 @@ private fun ReactionPicker(onPick: (String) -> Unit) {
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf("❤️", "🔥", "😏", "🌹", "😢").forEach { emoji ->
+        listOf("вќ¤пёЏ", "рџ”Ґ", "рџЏ", "рџЊ№", "рџў").forEach { emoji ->
             Text(
                 text = emoji,
                 fontSize = 20.sp,

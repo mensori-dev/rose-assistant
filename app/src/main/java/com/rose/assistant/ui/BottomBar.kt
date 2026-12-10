@@ -1,16 +1,17 @@
 package com.rose.assistant.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,17 +19,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,17 +51,16 @@ import com.rose.assistant.RoseStatus
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import com.rose.assistant.ui.theme.RoseBloodSoft
-import com.rose.assistant.ui.theme.RoseCopper
 
 enum class RoseTab { CHAT, WORK, SCENARIOS, MORE }
 
-/** Высота панели без учёта системного инсета: контент получает её от Scaffold. */
-private val BAR_HEIGHT = 64.dp
-private val CENTER_SIZE = 60.dp
+private val BAR_HEIGHT = 58.dp
+private val MIC_SIZE = 44.dp
 
 /**
- * Нижняя панель: два таба, приподнятая кнопка голоса по центру и ещё два таба.
- * Фон полупрозрачный, чтобы сквозь него читался градиент приложения.
+ * Нижняя панель: плавающая капсула с тонкой рамкой, как в приложении, которое
+ * нам нравится. Голос сидит в центре, в зоне большого пальца: белый круг, пока
+ * она спит, и рубин, когда слушает или говорит.
  */
 @Composable
 fun RoseBar(
@@ -69,53 +71,41 @@ fun RoseBar(
     onWake: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.fillMaxWidth()) {
-        Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)) {
-            Column {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .height(BAR_HEIGHT),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BarItem(RoseTab.CHAT, "Чат", Icons.Filled.ChatBubble, current, Modifier.weight(1f), onSelect)
-                    BarItem(RoseTab.WORK, "Работа", Icons.Filled.Work, current, Modifier.weight(1f), onSelect)
-                    Spacer(Modifier.weight(1f))
-                    BarItem(
-                        RoseTab.SCENARIOS,
-                        "Сценарии",
-                        Icons.Filled.Autorenew,
-                        current,
-                        Modifier.weight(1f),
-                        onSelect,
-                    )
-                    BarItem(
-                        RoseTab.MORE,
-                        "Ещё",
-                        Icons.Filled.MoreHoriz,
-                        current,
-                        Modifier.weight(1f),
-                        onSelect,
-                    )
-                }
-            }
-        }
-
-        WakeButton(
-            status = status,
-            level = level,
-            onClick = onWake,
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+    ) {
+        Row(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-14).dp),
-        )
+                .fillMaxWidth()
+                .height(BAR_HEIGHT)
+                .clip(RoundedCornerShape(BAR_HEIGHT / 2))
+                .background(Color(0xFF0C0C0E))
+                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(BAR_HEIGHT / 2))
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            BarItem(RoseTab.CHAT, "Чат", Icons.Filled.ChatBubble, current, Modifier.weight(1f), onSelect)
+            BarItem(RoseTab.WORK, "Работа", Icons.Filled.Work, current, Modifier.weight(1f), onSelect)
+            WakeButton(
+                status = status,
+                level = level,
+                onClick = onWake,
+                modifier = Modifier.weight(1.1f),
+            )
+            BarItem(
+                RoseTab.SCENARIOS,
+                "Сценарии",
+                Icons.Filled.Autorenew,
+                current,
+                Modifier.weight(1f),
+                onSelect,
+            )
+            BarItem(RoseTab.MORE, "Ещё", Icons.Filled.MoreHoriz, current, Modifier.weight(1f), onSelect)
+        }
     }
 }
 
@@ -129,8 +119,14 @@ private fun BarItem(
     onSelect: (RoseTab) -> Unit,
 ) {
     val active = tab == current
+    val tint = if (active) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    }
     Column(
         modifier = modifier
+            .fillMaxWidth()
             .height(BAR_HEIGHT)
             .clickable { onSelect(tab) },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -139,23 +135,30 @@ private fun BarItem(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) RoseBlood else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
+            tint = tint,
+            modifier = Modifier.size(21.dp),
         )
-        Spacer(Modifier.size(4.dp))
+        Spacer(Modifier.size(3.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
-            letterSpacing = 0.4.sp,
             fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-            color = if (active) RoseBlood else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = tint,
+            maxLines = 1,
+        )
+        // Рубиновая точка: единственный цвет в панели, и тот у неё.
+        Box(
+            modifier = Modifier
+                .padding(top = 3.dp)
+                .size(3.dp)
+                .clip(CircleShape)
+                .background(if (active) RoseBlood else Color.Transparent),
         )
         Spacer(Modifier.weight(1f))
     }
 }
 
-/** Центральная кнопка: то же, что слово «Роуз» — открыть чат и начать слушать. */
+/** Центр панели: голос. Пока она спит, круг белый. Проснулась — рубин. */
 @Composable
 private fun WakeButton(
     status: RoseStatus,
@@ -165,7 +168,6 @@ private fun WakeButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val listening = status == RoseStatus.LISTENING
     val alive = status != RoseStatus.IDLE
     val power = level.coerceIn(0f, 1f)
 
@@ -174,7 +176,7 @@ private fun WakeButton(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (listening) 620 else 1400,
+                durationMillis = if (alive) 700 else 1800,
                 easing = LinearEasing,
             ),
             repeatMode = RepeatMode.Reverse,
@@ -183,46 +185,55 @@ private fun WakeButton(
     )
 
     val scale = when {
-        pressed -> 0.94f
-        listening -> 1f + 0.05f * power + 0.02f * pulse
-        alive -> 1f + 0.03f * pulse
+        pressed -> 0.93f
+        alive -> 1f + 0.04f * power + 0.02f * pulse
         else -> 1f
     }
-    val colors = when (status) {
-        RoseStatus.LISTENING -> listOf(RoseBloodSoft, RoseBlood)
-        RoseStatus.THINKING -> listOf(RoseBlood, RoseBloodDeep)
-        RoseStatus.SPEAKING -> listOf(RoseBloodDeep, RoseCopper)
-        RoseStatus.IDLE -> listOf(RoseBlood, RoseBloodDeep)
+    val background = if (alive) {
+        Brush.linearGradient(listOf(RoseBlood, RoseBloodDeep))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFFF5F5F7), Color(0xFFEDEDF0)))
     }
-    val borderAlpha = when {
-        listening -> 0.35f + 0.5f * power
-        alive -> 0.45f
-        else -> 0.25f
-    }
+    val iconTint = if (alive) Color(0xFFFFF1F3) else Color(0xFF111114)
 
     Box(
-        modifier = modifier
-            .scale(scale)
-            .size(CENTER_SIZE)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(colors))
-            .border(
-                width = if (pressed) 2.dp else 1.dp,
-                color = RoseBloodSoft.copy(alpha = borderAlpha),
-                shape = CircleShape,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .semantics { contentDescription = "Слушать Rose" },
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        RoseBloom(
-            status = status,
-            level = level,
-            modifier = Modifier.size(34.dp),
-        )
+        Box(
+            modifier = Modifier
+                .scale(scale)
+                .size(MIC_SIZE)
+                .clip(CircleShape)
+                .background(background)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick,
+                )
+                .semantics { contentDescription = "Слушать Rose" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Mic,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+        if (alive) {
+            // Рубиновый ободок дышит в такт речи, но не превращается в лампочку.
+            Box(
+                modifier = Modifier
+                    .size(MIC_SIZE)
+                    .scale(1f + 0.06f * pulse)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.dp,
+                        color = RoseBloodSoft.copy(alpha = 0.35f * (1f - pulse) + 0.15f),
+                        shape = CircleShape,
+                    ),
+            )
+        }
     }
 }
