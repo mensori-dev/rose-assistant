@@ -45,14 +45,16 @@ class MemorySync(
         settings: RoseSettings,
         memory: MemoryStore,
         episodes: EpisodeStore,
+        threads: StoryThreadStore,
     ): MemorySyncResult = mutex.withLock {
-        pullNow(settings, memory, episodes)
+        pullNow(settings, memory, episodes, threads)
     }
 
     private suspend fun pullNow(
         settings: RoseSettings,
         memory: MemoryStore,
         episodes: EpisodeStore,
+        threads: StoryThreadStore,
     ): MemorySyncResult = withContext(Dispatchers.IO) {
         val target = target(settings)
             ?: return@withContext MemorySyncResult(true, skipReason(settings))
@@ -107,6 +109,17 @@ class MemorySync(
             }
             if (added > 0) changed = true
 
+            // Сюжеты: незакрытые нити и счётчики возвратов.
+            val threadsRaw = client.readFile(target, MemoryFiles.THREADS_PATH).orEmpty()
+            val remoteThreads = StoryThreadStore.parse(threadsRaw)
+            if (remoteThreads.isNotEmpty()) {
+                val merged = StoryThreadStore.merge(threads.all(), remoteThreads)
+                if (merged != threads.all()) {
+                    changed = true
+                    threads.replaceAll(merged)
+                }
+            }
+
             MemorySyncResult(
                 ok = true,
                 message = if (changed) "Память обновлена из GitHub" else "Память на месте",
@@ -126,14 +139,16 @@ class MemorySync(
         settings: RoseSettings,
         memory: MemoryStore,
         episodes: EpisodeStore,
+        threads: StoryThreadStore,
     ): MemorySyncResult = mutex.withLock {
-        pushNow(settings, memory, episodes)
+        pushNow(settings, memory, episodes, threads)
     }
 
     private suspend fun pushNow(
         settings: RoseSettings,
         memory: MemoryStore,
         episodes: EpisodeStore,
+        threads: StoryThreadStore,
     ): MemorySyncResult = withContext(Dispatchers.IO) {
         val target = target(settings)
             ?: return@withContext MemorySyncResult(true, skipReason(settings))
@@ -158,6 +173,14 @@ class MemorySync(
                 MemoryFiles.renderSummary(memory.summary(), memory.summaryUpdatedAt()),
                 "Rose: резюме $stamp",
             )
+            if (threads.all().isNotEmpty()) {
+                sent += putIfChanged(
+                    target,
+                    MemoryFiles.THREADS_PATH,
+                    StoryThreadStore.render(threads.all()),
+                    "Rose: сюжеты $stamp",
+                )
+            }
 
             val byMonth = episodes.all(90).groupBy { it.day.take(7) }
             byMonth.forEach { (month, days) ->
@@ -280,6 +303,7 @@ object MemoryFiles {
 
     const val FACTS_PATH = "memory/facts.md"
     const val SUMMARY_PATH = "memory/summary.md"
+    const val THREADS_PATH = "memory/threads.md"
 
     private val UPDATED = Regex("<!--\\s*updated:\\s*(\\d+)\\s*-->")
     private val DAY_HEADER = Regex("^##\\s+(\\d{4}-\\d{2}-\\d{2})\\s*$")

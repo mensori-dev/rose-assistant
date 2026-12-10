@@ -11,7 +11,8 @@ import com.rose.assistant.CrashLog
 class SpeechHelper(
     private val context: Context,
     private val onPartial: (String) -> Unit,
-    private val onResult: (String) -> Unit,
+    /** Текст и уверенность 0..1: ниже порога считаем речь ненадёжной. */
+    private val onResult: (String, Float) -> Unit,
     private val onError: (String) -> Unit,
     private val onFinished: () -> Unit,
     private val onLevel: (Float) -> Unit = {},
@@ -103,7 +104,14 @@ class SpeechHelper(
                         .orEmpty()
                     CrashLog.write("speech", "result length=${text.length}")
                     if (text.isNotBlank()) {
-                        onResult(text)
+                        // Google обычно даёт уверенность по первому варианту.
+                        // Нет числа — считаем речь нормальной, чтобы не придираться зря.
+                        val confidence = results
+                            ?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                            ?.firstOrNull()
+                            ?.coerceIn(0f, 1f)
+                            ?: 1f
+                        onResult(text, confidence)
                     } else {
                         onError("Не расслышала. Нажми микрофон и попробуй ещё.")
                     }

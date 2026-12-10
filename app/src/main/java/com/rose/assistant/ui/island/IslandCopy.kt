@@ -65,4 +65,7 @@ object IslandCopy {
         minutes <= 1 -> "Скоро: ${oneLine(text)}"
         else -> "Через $minutes мин: ${oneLine(text)}"
     }
+
+    /** Тихое «кстати» про незакрытый сюжет: один раз, без нажима. */
+    fun threadTitle(topic: String): String = "Кстати, как там: ${oneLine(topic)}?"
 }

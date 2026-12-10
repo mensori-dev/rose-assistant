@@ -27,7 +27,8 @@ import kotlin.math.sqrt
 class OfflineSpeech(
     private val context: Context,
     private val onPartial: (String) -> Unit,
-    private val onResult: (String) -> Unit,
+    /** Текст и грубая уверенность 0..1: по ней решаем, можно ли доверять команде. */
+    private val onResult: (String, Float) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
     private val onFinished: () -> Unit,
@@ -115,6 +116,11 @@ class OfflineSpeech(
             stream = s
             val buffer = ShortArray(1600)
             var lastText = ""
+            // Оценка слышимости: шумовой пол против пика речи и складность фразы.
+            // В шумной улице речь тише фона, и на этом сигнале мы придерживаем
+            // опасные действия, не обрывая обычный разговор.
+            var noiseFloor = 0.0
+            var speechPeak = 0.0
 
             while (running && !stopped) {
                 val count = player.read(buffer, 0, buffer.size)
@@ -127,6 +133,14 @@ class OfflineSpeech(
                     buffer[index] / 32768f
                 }
                 val rms = sqrt(sum / count)
+                if (noiseFloor <= 0.0) {
+                    noiseFloor = rms
+                } else if (rms < noiseFloor) {
+                    // Пол опускается быстро, поднимается медленно: так громкий
+                    // разговор не считается шумом.
+                    noiseFloor = noiseFloor * 0.9 + rms * 0.1
+                }
+                if (rms > speechPeak) speechPeak = rms
                 val level = (rms / 2500.0).toFloat().coerceIn(0f, 1f)
                 main.post { onLevel(level) }
 
@@ -142,8 +156,13 @@ class OfflineSpeech(
                     if (finalText.isNotEmpty() && !discarded) {
                         // Без этой строки в логе не понять, промолчал человек
                         // или распознавание услышало и потеряло фразу.
-                        CrashLog.write("asr", "result ${finalText.length}: ${finalText.take(200)}")
-                        main.post { onResult(finalText) }
+                        val confidence = offlineConfidence(finalText, speechPeak, noiseFloor)
+                        CrashLog.write(
+                            "asr",
+                            "result ${finalText.length} q=$confidence floor=${noiseFloor.toInt()} " +
+                                "peak=${speechPeak.toInt()}: ${finalText.take(200)}",
+                        )
+                        main.post { onResult(finalText, confidence) }
                     } else {
                         CrashLog.write("asr", "result empty (тишина)")
                     }
@@ -155,8 +174,12 @@ class OfflineSpeech(
                 // Нажал стоп: забираем то, что уже распознано.
                 val finalText = recognizer.getResult(s).text.trim()
                 if (finalText.isNotEmpty()) {
-                    CrashLog.write("asr", "result ${finalText.length} (стоп): ${finalText.take(200)}")
-                    main.post { onResult(finalText) }
+                    val confidence = offlineConfidence(finalText, speechPeak, noiseFloor)
+                    CrashLog.write(
+                        "asr",
+                        "result ${finalText.length} q=$confidence (стоп): ${finalText.take(200)}",
+                    )
+                    main.post { onResult(finalText, confidence) }
                 } else {
                     CrashLog.write("asr", "result empty (стоп)")
                 }
@@ -227,4 +250,25 @@ class OfflineSpeech(
         /** Модель грузится не мгновенно: держим её на процесс, а не на экран. */
         @Volatile private var recognizer: OnlineRecognizer? = null
     }
+}
+
+/**
+ * Грубая уверенность распознавания. Стриминговый zipformer не отдаёт точных
+ * вероятностей, поэтому смотрим отношение пика речи к шумовому полу и
+ * складность фразы. Этого хватает, чтобы отличить тихую речь в шуме от
+ * нормальной: такое распознавание не обрывает разговор, но придерживает
+ * опасные действия.
+ */
+internal fun offlineConfidence(text: String, peak: Double, floor: Double): Float {
+    if (text.isBlank()) return 0f
+    val snr = peak / floor.coerceAtLeast(1.0)
+    val snrScore = ((snr - 2.5) / 5.5).coerceIn(0.0, 1.0)
+    val words = text.trim().split(Regex("\\s+")).count { it.length >= 2 }
+    val wordScore = when {
+        words >= 3 -> 1.0
+        words == 2 -> 0.85
+        words == 1 -> 0.7
+        else -> 0.3
+    }
+    return (snrScore * 0.65 + wordScore * 0.35).toFloat().coerceIn(0f, 1f)
 }

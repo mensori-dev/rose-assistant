@@ -79,4 +79,22 @@ class IslandNudgeQueueTest {
         val queue = IslandNudgeQueue()
         assertFalse(queue.offer(AmbientNudge(id = "", title = "что-то"), 1_000L))
     }
+
+    @Test
+    fun `в час не больше двух реплик`() {
+        val queue = IslandNudgeQueue(cooldownMs = 0L)
+        assertTrue(queue.offer(AmbientNudge(id = "a", title = "a", reason = "r1"), 1_000L))
+        assertTrue(queue.offer(AmbientNudge(id = "b", title = "b", reason = "r2"), 2_000L))
+        assertFalse(queue.offer(AmbientNudge(id = "c", title = "c", reason = "r3"), 3_000L))
+        assertEquals(2, queue.lastHour(3_000L))
+    }
+
+    @Test
+    fun `через час лимит снова свободен`() {
+        val queue = IslandNudgeQueue(cooldownMs = 0L)
+        assertTrue(queue.offer(AmbientNudge(id = "a", title = "a", reason = "r1"), 1_000L))
+        assertTrue(queue.offer(AmbientNudge(id = "b", title = "b", reason = "r2"), 2_000L))
+        val later = 1_000L + IslandNudgeQueue.HOUR_MS + 1
+        assertTrue(queue.offer(AmbientNudge(id = "c", title = "c", reason = "r3"), later))
+    }
 }

@@ -39,6 +39,7 @@ import com.rose.assistant.RoseViewModel
 import com.rose.assistant.UiMessage
 import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.RoseSettings
+import com.rose.assistant.data.memory.StoryThreadStore
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.ui.island.AmbientNudge
@@ -104,6 +105,7 @@ class IslandService : Service() {
     private lateinit var behavior: IslandBehaviorController
     private val nudges = IslandNudgeQueue()
     private val reminders by lazy { ReminderStore(this) }
+    private val threads by lazy { StoryThreadStore(this) }
     private var inForeground = false
     private var expanded = false
     private var closing = false
@@ -901,7 +903,12 @@ class IslandService : Service() {
         val reminder = withContext(Dispatchers.IO) {
             runCatching { reminders.upcoming(now).firstOrNull() }
                 .getOrNull()
-        } ?: return
+        }
+        if (reminder == null) {
+            // Напоминаний рядом нет: изредка вспоминаем незакрытый сюжет.
+            maybeThreadNudge(now)
+            return
+        }
         val delta = reminder.at - now
         if (delta <= 0L || delta > NUDGE_WINDOW_MS) return
         val minutes = (delta / 60_000L).toInt().coerceAtLeast(1)
@@ -913,6 +920,32 @@ class IslandService : Service() {
             reason = "reminder",
         )
         if (!nudges.offer(nudge, now)) return
+        showNudge(nudge)
+    }
+
+    /**
+     * Тихое «кстати» про незакрытый сюжет. Правила жёсткие: только нить без
+     * единого возврата, только после двух суток тишины и не чаще общего лимита
+     * в две реплики в час. После показа счётчик возвратов растёт, и второй раз
+     * та же тема сама не всплывёт.
+     */
+    private suspend fun maybeThreadNudge(now: Long) {
+        val thread = withContext(Dispatchers.IO) {
+            runCatching {
+                threads.open().firstOrNull {
+                    it.returns == 0 && it.lastAt > 0 && now - it.lastAt > THREAD_PAUSE_MS
+                }
+            }.getOrNull()
+        } ?: return
+        val nudge = AmbientNudge(
+            id = "thread:${thread.title.hashCode()}:${thread.returns}",
+            title = IslandCopy.threadTitle(thread.title),
+            topic = thread.title,
+            priority = 1,
+            reason = "thread",
+        )
+        if (!nudges.offer(nudge, now)) return
+        withContext(Dispatchers.IO) { runCatching { threads.markReturn(thread.title) } }
         showNudge(nudge)
     }
 
@@ -1100,6 +1133,8 @@ class IslandService : Service() {
         private const val ACTION_WAKE = "com.rose.assistant.island.action.WAKE"
         /** Напоминание всплывает, когда до него меньше получаса. */
         private const val NUDGE_WINDOW_MS = 30 * 60_000L
+        /** Сюжет трогаем не раньше, чем через двое суток тишины. */
+        private const val THREAD_PAUSE_MS = 48 * 60 * 60_000L
         /** Метка сборки в логе: по ней видно, какой APK реально стоит. */
         private const val BUILD_TAG = "ambient"
 

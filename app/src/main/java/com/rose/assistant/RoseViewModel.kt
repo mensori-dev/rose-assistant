@@ -18,6 +18,7 @@ import com.rose.assistant.agent.IntentRouter
 import com.rose.assistant.agent.MemoryAgent
 import com.rose.assistant.agent.RoseAgent
 import com.rose.assistant.agent.RoseIntent
+import com.rose.assistant.agent.ThreadAgent
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.api.GitHubClient
@@ -62,6 +63,7 @@ import com.rose.assistant.data.memory.EpisodeStore
 import com.rose.assistant.data.memory.GreetingBuilder
 import com.rose.assistant.data.memory.MemoryContext
 import com.rose.assistant.data.memory.MemorySync
+import com.rose.assistant.data.memory.StoryThreadStore
 import com.rose.assistant.data.reminders.ClockCommand
 import com.rose.assistant.data.reminders.ClockCommands
 import com.rose.assistant.data.reminders.ClockTime
@@ -130,6 +132,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val chat = ChatRepository(app)
     private val scheduleClient = ScheduleClient(app)
     private val episodeStore = EpisodeStore(app)
+    private val threadStore = StoryThreadStore(app)
     private val memorySync = MemorySync(app)
     private val goSessionId = "ses_rose_" + java.util.UUID.randomUUID().toString().replace("-", "")
 
@@ -266,7 +269,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private val speech = SpeechHelper(
         context = app,
         onPartial = { partial = it },
-        onResult = { appendDictation(it) },
+        onResult = { text, confidence -> appendDictation(text, confidence) },
         onLevel = { level = it },
         onError = { dictationError(it) },
         onFinished = { finishDictation() },
@@ -274,6 +277,16 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     @Volatile private var offlineActive = false
     private var offlineEngine: OfflineSpeech? = null
+
+    /**
+     * Речь распознана неуверенно: шум, тихий голос, обрывки. Обычный разговор
+     * не прерываем, но опасные действия придерживаем и личный контекст
+     * не подкладываем в промпт.
+     */
+    @Volatile private var voiceUnclear = false
+
+    /** Меньше этого — считаем, что расслышали плохо. */
+    private val voiceSoftMin = 0.55f
 
     /** Речь из островка уходит сразу в команду, а не в скрытое поле ввода. */
     @Volatile private var directDictation = false
@@ -284,7 +297,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun offline(): OfflineSpeech = offlineEngine ?: OfflineSpeech(
         context = getApplication(),
         onPartial = { partial = it },
-        onResult = { appendDictation(it) },
+        onResult = { text, confidence -> appendDictation(text, confidence) },
         onLevel = { level = it },
         onError = { dictationError(it) },
         onFinished = { finishDictation() },
@@ -294,9 +307,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * Диктовка кладёт текст в поле, а не отправляет сама. Если система обрезала
      * на полуслове, человек жмёт микрофон ещё раз: кусок дописывается с пробелом.
      */
-    private fun appendDictation(text: String) {
+    private fun appendDictation(text: String, confidence: Float = 1f) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (confidence < voiceSoftMin) {
+            voiceUnclear = true
+            CrashLog.write("asr", "неуверенно q=$confidence: ${clean.take(120)}")
+        }
         if (directDictation) {
             directDictation = false
             partial = ""
@@ -923,6 +940,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             recent,
         )
         memory.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
+        threadStore.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         MemoryContext.episodes(episodeStore.recent(3)).takeIf { it.isNotBlank() }?.let {
             parts += it
         }
@@ -979,13 +997,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         memorySyncBusy = true
         memorySyncStatus = "Синхронизирую…"
         viewModelScope.launch {
-            val pulled = memorySync.pull(settings, memory, episodeStore)
+            val pulled = memorySync.pull(settings, memory, episodeStore, threadStore)
             if (pulled.changed) {
                 memoryRevision++
                 episodeRevision++
             }
             val result = if (pulled.ok) {
-                memorySync.push(settings, memory, episodeStore)
+                memorySync.push(settings, memory, episodeStore, threadStore)
             } else {
                 pulled
             }
@@ -999,12 +1017,16 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         if (!memorySync.isReady(settings)) return
         viewModelScope.launch {
             delay(1200)
-            val pulled = memorySync.pull(settings, memory, episodeStore)
+            val pulled = memorySync.pull(settings, memory, episodeStore, threadStore)
             if (pulled.changed) {
                 memoryRevision++
                 episodeRevision++
             }
-            val result = if (pulled.ok) memorySync.push(settings, memory, episodeStore) else pulled
+            val result = if (pulled.ok) {
+                memorySync.push(settings, memory, episodeStore, threadStore)
+            } else {
+                pulled
+            }
             memorySyncStatus = result.message
         }
     }
@@ -1017,7 +1039,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         memoryPushJob?.cancel()
         memoryPushJob = viewModelScope.launch {
             delay(2500)
-            val result = memorySync.push(settings, memory, episodeStore)
+            val result = memorySync.push(settings, memory, episodeStore, threadStore)
             memorySyncStatus = result.message
         }
     }
@@ -1479,6 +1501,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         status = RoseStatus.THINKING
         Voice.stop()
         partial = ""
+        // Флаг одноразовый: он относится к той реплике, что только что расслышали.
+        val unclear = voiceUnclear
+        voiceUnclear = false
+        if (unclear) {
+            // Разговор не обрываем, но действия на паузе: в шуме распознавание
+            // легко путает «отправь» и «подожди». Личное в промпт не пойдёт.
+            CrashLog.write("asr", "неуверенно, действия на паузе: ${clean.take(120)}")
+            if (pendingSend != null || DangerousActions.isDangerous(clean)) {
+                answerTo(clean, "Расслышала плохо. Повтори спокойно, что именно сделать.")
+                return
+            }
+            sendToRose(clean, attachments, unclear = true)
+            return
+        }
         // Если приложены фото или файлы, команды вроде «собери партию» не перехватываем.
         if (attachments.isEmpty() && handleCommand(clean)) return
         // Живая просьба: «напиши маме, что опаздываю». Роутер решает, действие
@@ -1493,6 +1529,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateDraft(text: String) {
+        // Человек правит руками: сомнение распознавания больше не про этот текст.
+        if (text != draft) voiceUnclear = false
         draft = text
     }
 
@@ -1702,6 +1740,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val months = episodeStore.all(90).map { it.day.take(7) }.toSet()
             memory.clear()
             episodeStore.clear()
+            threadStore.clear()
             memorySync.rememberClearedMonths(months)
             touchMemory()
             episodeRevision++
@@ -3308,7 +3347,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendToRose(text: String, pending: List<PendingAttachment> = emptyList()) {
+    private fun sendToRose(
+        text: String,
+        pending: List<PendingAttachment> = emptyList(),
+        unclear: Boolean = false,
+    ) {
         if (!settings.isConfigured) {
             banner = "Сначала заполни настройки: адрес API, ключ и модель."
             showSettings = true
@@ -3338,12 +3381,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             // Если фото смотрела запасная модель, честно помечаем это в ленте.
             var visionBy: String? = null
             try {
-                val block = contextBlock()
-                val promptSettings = if (block.isBlank()) {
+                val block = if (unclear) "" else contextBlock()
+                val promptSettings = if (block.isBlank() && !unclear) {
                     settings
                 } else {
                     settings.copy(
-                        personality = settings.personality + "\n\n" + block,
+                        personality = settings.personality + "\n\n" +
+                            (if (unclear) UNCLEAR_LISTEN else block),
                     )
                 }
                 val reply = withContext(Dispatchers.IO) {
@@ -3416,21 +3460,34 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    /** Тихая добыча фактов: не тормозит ответ и не мешает озвучке. */
+    /** Тихая добыча фактов и сюжетов: не тормозит ответ и не мешает озвучке. */
     private fun extractMemory() {
         viewModelScope.launch {
             try {
                 val known = memory.facts()
+                val dialogue = conversation(includeAttachments = false)
+                // Памяти хватает текста: десять фото в фоновом разборе не нужны.
                 val facts = MemoryAgent(client).extract(
                     settings = settings,
-                    // Памяти хватает текста: десять фото в фоновом разборе не нужны.
-                    conversation = conversation(includeAttachments = false),
+                    conversation = dialogue,
                     known = known,
                     sessionId = MEMORY_SESSION,
                 )
                 if (facts.isNotEmpty()) {
                     facts.forEach { memory.addFact(it) }
                     touchMemory()
+                }
+                // Незакрытые сюжеты: тихо, без отдельного запроса к человеку.
+                val agent = ThreadAgent(client)
+                val threads = agent.update(
+                    settings = settings,
+                    conversation = dialogue,
+                    known = threadStore.all(),
+                    sessionId = THREAD_SESSION,
+                )
+                if (threads.isNotEmpty()) {
+                    agent.apply(threadStore, threads)
+                    scheduleMemoryPush()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -3569,6 +3626,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_MEMORY_COUNT = "user_count"
         const val MEMORY_EVERY = 8
         const val MEMORY_SESSION = "ses_rose_memory"
+        const val THREAD_SESSION = "ses_rose_threads"
         const val EPISODE_SESSION = "ses_rose_episode"
         val GESTURES = listOf("Слушаю.", "Секунду.", "Сейчас.", "Угу.")
         const val LEGACY_MMS_DIR = "voice-mms"
@@ -3602,6 +3660,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 "Это неправда: у тебя есть глаза и руки на этом телефоне, служба " +
                 "доступности открывает приложения, читает экран, нажимает и печатает. " +
                 "Ответь заново, коротко и по делу, в своём характере."
+
+        /**
+         * Помечаем плохую слышимость. Личный контекст в такой реплике не
+         * подкладываем: лишнего Rose не должна выдать, а ответ держим коротким.
+         */
+        const val UNCLEAR_LISTEN: String =
+            "Тебя сейчас слышно плохо: тихий голос или шум, слова могли исказиться. " +
+                "Ответь коротко по смыслу, не переспрашивай всё подряд. Если просят " +
+                "действие, не выдумывай, что уже сделала: действия на паузе до " +
+                "чёткой просьбы. Личное (память, дневник, факты, напоминания) сама " +
+                "не поднимай."
 
         /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
         val IMAGE_JUNK = listOf(
