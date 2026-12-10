@@ -34,6 +34,7 @@ class MemorySync(
     private val client: GitHubClient = GitHubClient(),
 ) {
 
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("rose_memory_sync", Context.MODE_PRIVATE)
 
     @Volatile private var checkedRepo: String? = null
@@ -182,6 +183,20 @@ class MemorySync(
                 )
             }
 
+            // Её канон и выросшие вкусы: один файл, без координат и секретов.
+            runCatching {
+                val self = com.rose.assistant.data.self.SelfStore(appContext)
+                val markdown = self.renderMarkdown()
+                if (markdown.isNotBlank()) {
+                    sent += putIfChanged(
+                        target,
+                        MemoryFiles.ROSE_PATH,
+                        markdown,
+                        "Rose: о себе $stamp",
+                    )
+                }
+            }.onFailure { CrashLog.write("memory", "rose.md: $it") }
+
             val byMonth = episodes.all(90).groupBy { it.day.take(7) }
             byMonth.forEach { (month, days) ->
                 sent += putIfChanged(
@@ -304,6 +319,7 @@ object MemoryFiles {
     const val FACTS_PATH = "memory/facts.md"
     const val SUMMARY_PATH = "memory/summary.md"
     const val THREADS_PATH = "memory/threads.md"
+    const val ROSE_PATH = "memory/rose.md"
 
     private val UPDATED = Regex("<!--\\s*updated:\\s*(\\d+)\\s*-->")
     private val DAY_HEADER = Regex("^##\\s+(\\d{4}-\\d{2}-\\d{2})\\s*$")

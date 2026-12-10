@@ -78,6 +78,7 @@ enum class SettingsSection {
     SCENARIOS,
     EYES,
     PLACE,
+    SELF,
     ISLAND,
     CODE,
     TROUBLE,
@@ -122,6 +123,7 @@ fun SettingsHubScreen(
             SettingsSection.SCENARIOS -> ScenariosScreen(vm, onBack = toHub)
             SettingsSection.EYES -> EyesScreen(vm, onBack = toHub)
             SettingsSection.PLACE -> PlaceScreen(vm, onBack = toHub)
+            SettingsSection.SELF -> SelfScreen(vm, onBack = toHub)
             SettingsSection.ISLAND -> IslandScreen(vm, onBack = toHub)
             SettingsSection.CODE -> CodeScreen(vm, onBack = toHub)
             SettingsSection.TROUBLE -> TroubleScreen(vm, onBack = toHub)
@@ -148,6 +150,7 @@ private val HUB_ENTRIES = listOf(
     HubEntry("Сценарии", "деловой обход", Icons.Filled.Autorenew, SettingsSection.SCENARIOS),
     HubEntry("Экран и руки", "доступность", Icons.Filled.Visibility, SettingsSection.EYES),
     HubEntry("Место", "дом, работа, рядом", Icons.Filled.LocationOn, SettingsSection.PLACE),
+    HubEntry("О Rose", "канон и вкусы", Icons.Filled.Favorite, SettingsSection.SELF),
     HubEntry("Островок и аватар", "маскот поверх приложений", Icons.Filled.Wallpaper, SettingsSection.ISLAND),
     HubEntry("Код на телефоне", "GitHub и APK", Icons.Filled.Code, SettingsSection.CODE),
     HubEntry("Если сломалось", "отправить лог", Icons.Filled.BugReport, SettingsSection.TROUBLE),

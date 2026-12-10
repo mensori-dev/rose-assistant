@@ -36,7 +36,9 @@ class EpisodeStore(context: Context) {
     }
 
     fun save(day: String, summary: String) {
-        val clean = summary.replace(Regex("\\s+"), " ").trim().take(600)
+        val clean = com.rose.assistant.data.SecretGuard.clean(
+            summary.replace(Regex("\\s+"), " ").trim().take(600),
+        )
         if (day.isBlank() || clean.isBlank()) return
         val values = ContentValues().apply {
             put("day", day)

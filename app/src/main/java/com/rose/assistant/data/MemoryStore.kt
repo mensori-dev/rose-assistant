@@ -20,6 +20,8 @@ class MemoryStore(context: Context) {
     fun addFact(fact: String) {
         val clean = fact.replace(Regex("\\s+"), " ").trim().take(200)
         if (clean.isBlank()) return
+        // Пароли, коды из смс, токены и номера карт в память не пишем.
+        if (SecretGuard.hasSecret(clean)) return
         val current = facts()
         if (current.any { it.equals(clean, ignoreCase = true) }) return
         saveFacts((current + clean).takeLast(100))
@@ -29,7 +31,7 @@ class MemoryStore(context: Context) {
     fun replaceFacts(list: List<String>) {
         val clean = list
             .map { it.replace(Regex("\\s+"), " ").trim().take(200) }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !SecretGuard.hasSecret(it) }
             .distinctBy { it.lowercase() }
             .takeLast(100)
         saveFacts(clean)

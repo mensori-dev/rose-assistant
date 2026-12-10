@@ -71,6 +71,8 @@ import com.rose.assistant.data.reminders.ClockCommands
 import com.rose.assistant.data.reminders.ClockTime
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
+import com.rose.assistant.data.self.SelfAgent
+import com.rose.assistant.data.self.SelfStore
 import com.rose.assistant.data.reminders.TimeParser
 import com.rose.assistant.data.notes.KeepDraft
 import com.rose.assistant.data.notes.Note
@@ -964,6 +966,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         )
         CrashLog.write("ctx", "situation: ${situation.take(160)}")
         parts += situation
+        // Её собственные вкусы: вспоминать к месту, не перечислять.
+        SelfStore(app).promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         memory.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         threadStore.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         MemoryContext.episodes(episodeStore.recent(3)).takeIf { it.isNotBlank() }?.let {
@@ -1271,6 +1275,39 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markWork() {
         PlaceState.markWork(getApplication())
+    }
+
+    /** Версия списка вкусов: экран «О Rose» обновляется после правок. */
+    var tasteRevision by mutableStateOf(0)
+        private set
+
+    fun tastes(): List<SelfStore.Taste> =
+        runCatching { SelfStore(getApplication()).tastes() }.getOrDefault(emptyList())
+
+    fun removeTaste(id: Long) {
+        SelfStore(getApplication()).remove(id)
+        tasteRevision++
+    }
+
+    fun pinTaste(id: Long, pinned: Boolean) {
+        SelfStore(getApplication()).pin(id, pinned)
+        tasteRevision++
+    }
+
+    /**
+     * Тихо посмотреть, не сложился ли у неё новый вкус. Только её собственные
+     * слова, только повторение с эмоцией. Ошибки не должны ломать разговор.
+     */
+    private fun learnTastes(reply: String) {
+        val app = getApplication<Application>()
+        val now = System.currentTimeMillis()
+        val lively = messages.count {
+            it.fromUser && now - it.createdAt < 2 * 60 * 60_000L
+        } >= 6
+        viewModelScope.launch(Dispatchers.Default) {
+            runCatching { SelfAgent.review(app, listOf(reply), lively) }
+                .onSuccess { if (it > 0) tasteRevision++ }
+        }
     }
 
     fun setWakeEnabled(enabled: Boolean) {
@@ -3650,13 +3687,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             var visionBy: String? = null
             try {
                 val block = if (unclear) "" else contextBlock()
-                val promptSettings = if (block.isBlank() && !unclear) {
+                val canon = runCatching { SelfStore(getApplication()).canon() }.getOrDefault("")
+                val promptSettings = if (block.isBlank() && !unclear && canon.isBlank()) {
                     settings
                 } else {
-                    settings.copy(
-                        personality = settings.personality + "\n\n" +
-                            (if (unclear) UNCLEAR_LISTEN else block),
-                    )
+                    val extra = listOf(canon, if (unclear) UNCLEAR_LISTEN else block)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
+                    settings.copy(personality = settings.personality + "\n\n" + extra)
                 }
                 val reply = withContext(Dispatchers.IO) {
                     client.complete(
@@ -3701,6 +3739,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 appendMessage(roseRow)
                 speak(clean)
+                learnTastes(clean)
                 if (runMemory) extractMemory()
             } catch (e: CancellationException) {
                 throw e
