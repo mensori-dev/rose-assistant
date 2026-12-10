@@ -15,8 +15,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -187,43 +189,52 @@ private fun ActionBubble(
     modifier: Modifier = Modifier,
 ) {
     val card = ActionCard.decode(message.payload) ?: return
+    val kind = when (card.type) {
+        "timer" -> "Таймер"
+        "alarm" -> "Будильник"
+        "note" -> "Заметка"
+        "reminder" -> "Напоминание"
+        else -> "Действие"
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start,
     ) {
-        val shape = RoundedCornerShape(18.dp)
         Row(
             modifier = Modifier
-                .widthIn(max = 330.dp)
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-                    shape,
-                )
+                .widthIn(max = 340.dp)
+                .height(IntrinsicSize.Min)
+                .clip(RoundedCornerShape(14.dp))
                 .clickable { onOpen(card) }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Тонкая рубиновая черта вместо коробки: след Rose, а не кнопка.
             Box(
                 Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(1.dp))
                     .background(RoseBlood),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = kind,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = card.label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Открыть",
-                style = MaterialTheme.typography.labelSmall,
-                color = RoseBlood,
+                text = "›",
+                fontSize = 22.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             )
         }
     }

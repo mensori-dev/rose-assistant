@@ -6,81 +6,109 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.rose.assistant.R
 
-/** Глубокий чёрный OLED: фон не светится и не жрёт батарею. */
-val RoseBackground = Color(0xFF09090B)
-val RoseSurface = Color(0xFF141418)
-val RoseSurfaceHigh = Color(0xFF1C1C22)
+/**
+ * Чёрный OLED: фон по-настоящему чёрный, поверхности едва заметные.
+ * Роза остаётся подписью Rose, а не цветом интерфейса.
+ */
+val RoseBackground = Color(0xFF000000)
+val RoseSurface = Color(0xFF0E0E10)
+val RoseSurfaceHigh = Color(0xFF161618)
 val RoseInk = Color(0xFFF5F5F7)
-val RoseMuted = Color(0xFF9A9AA4)
+val RoseMuted = Color(0xFF8E8E96)
 val RoseHairline = Color(0x1AFFFFFF)
 val RoseHairlineSoft = Color(0x0DFFFFFF)
 
-/** Рубиновый акцент: только ключевые действия и свечения. */
-val RoseAccent = Color(0xFFE94560)
-val RoseAccentDeep = Color(0xFFB02A40)
-val RoseAccentSoft = Color(0xFFFFA8B8)
+/** Рубиновая подпись: глубина, основа, блик. */
+val RoseAccent = Color(0xFFE11D48)
+val RoseAccentDeep = Color(0xFF6B0F1E)
+val RoseAccentSoft = Color(0xFFFF7A93)
 
 val RoseBackgroundBrush: Brush = Brush.verticalGradient(
     listOf(
-        Color(0xFF0B0B10),
+        Color(0xFF030303),
         RoseBackground,
-        Color(0xFF08080A),
+        RoseBackground,
     ),
 )
 
 /**
- * Старые имена пока живут, чтобы не ломать экраны, но ведут к новой
- * палитре. Новый код пользуется Rose* токенами выше.
+ * Старые имена не ломаем: на них завязаны чат, островок и виджет. Меняется
+ * только значение, поэтому Rose Blood теперь тот же рубин.
  */
 val RoseBlood = RoseAccent
 val RoseBloodDeep = RoseAccentDeep
 val RoseBloodSoft = RoseAccentSoft
-val RoseCopper = Color(0xFFFFC5CE)
+val RoseCopper = Color(0xFFFFB3C1)
 
 private val RoseColorScheme = darkColorScheme(
     primary = RoseAccent,
     onPrimary = Color(0xFFFFF1F3),
-    primaryContainer = Color(0xFF3A1119),
+    primaryContainer = Color(0xFF2A0A12),
     onPrimaryContainer = RoseAccentSoft,
     secondary = RoseAccentSoft,
-    onSecondary = Color(0xFF30131A),
+    onSecondary = Color(0xFF2A0A12),
     background = RoseBackground,
     onBackground = RoseInk,
     surface = RoseSurface,
     onSurface = RoseInk,
     surfaceVariant = RoseSurfaceHigh,
-    onSurfaceVariant = Color(0xFFB0B0BA),
-    outline = Color(0xFF3A3A44),
+    onSurfaceVariant = Color(0xFF9F9FA8),
+    outline = Color(0xFF2A2A30),
     error = Color(0xFFFFB4AB),
 )
 
-private val BaseTypography = Typography()
+/** Manrope: тёплый, но строгий. Один шрифт на всё приложение. */
+private val Manrope = FontFamily(Font(R.font.manrope))
+
+private val Base = Typography()
 
 private val RoseTypography = Typography(
-    titleLarge = BaseTypography.titleLarge.copy(
-        fontSize = 26.sp,
-        lineHeight = 31.sp,
+    // Крупный заголовок экрана: сразу даёт воздух.
+    titleLarge = Base.titleLarge.copy(
+        fontFamily = Manrope,
+        fontSize = 34.sp,
+        lineHeight = 39.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.8).sp,
     ),
-    titleMedium = BaseTypography.titleMedium.copy(
-        fontSize = 18.sp,
+    titleMedium = Base.titleMedium.copy(
+        fontFamily = Manrope,
+        fontSize = 19.sp,
+        lineHeight = 25.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.3).sp,
+    ),
+    bodyLarge = Base.bodyLarge.copy(
+        fontFamily = Manrope,
+        fontSize = 17.sp,
         lineHeight = 24.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp,
     ),
-    bodyLarge = BaseTypography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = BaseTypography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp),
-    bodySmall = BaseTypography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = BaseTypography.labelLarge.copy(
+    bodyMedium = Base.bodyMedium.copy(
+        fontFamily = Manrope,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+    ),
+    bodySmall = Base.bodySmall.copy(
+        fontFamily = Manrope,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+    ),
+    labelLarge = Base.labelLarge.copy(
+        fontFamily = Manrope,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.2.sp,
     ),
-    labelMedium = BaseTypography.labelMedium.copy(fontSize = 12.sp),
+    labelMedium = Base.labelMedium.copy(
+        fontFamily = Manrope,
+        fontSize = 12.sp,
+    ),
 )
 
 @Composable
