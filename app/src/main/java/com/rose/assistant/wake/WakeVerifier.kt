@@ -58,14 +58,14 @@ class WakeVerifier(private val context: Context) {
         val hadSpeech = speechFrames >= MIN_SPEECH_FRAMES
         speechFrames = 0
         if (!hadSpeech) {
-            frames.clear()
+            // Тихий шорох: буфер не выбрасываем, вдруг человек только начал.
             return null
         }
         val now = SystemClock.elapsedRealtime()
         if (now - lastCheckAt < CHECK_PAUSE_MS) return null
         lastCheckAt = now
 
-        val audio = flatten()
+        val audio = snapshot()
         val started = SystemClock.elapsedRealtime()
         val text = AsrEngine.transcribe(context, audio)
         val cost = SystemClock.elapsedRealtime() - started
@@ -75,7 +75,13 @@ class WakeVerifier(private val context: Context) {
             "wake",
             "check ${audio.size / 16}ms cost=${cost}ms «${text?.take(80).orEmpty()}»",
         )
-        if (text.isNullOrBlank()) return null
+        if (text.isNullOrBlank()) {
+            // Пустота значит «не разобрала», а не «человек молчал». Буфер
+            // оставляем: следующая попытка дополнит его и слово сложится.
+            return null
+        }
+        // Разобрала речь: окно отработано, начинаем новое.
+        frames.clear()
         return text
     }
 
@@ -87,7 +93,8 @@ class WakeVerifier(private val context: Context) {
         speechFrames = 0
     }
 
-    private fun flatten(): FloatArray {
+    /** Снимок буфера без очистки: пустой разбор не должен терять звук. */
+    private fun snapshot(): FloatArray {
         val total = frames.sumOf { it.size }
         val out = FloatArray(total)
         var offset = 0
@@ -97,7 +104,6 @@ class WakeVerifier(private val context: Context) {
             }
             offset += frame.size
         }
-        frames.clear()
         return out
     }
 
@@ -111,14 +117,14 @@ class WakeVerifier(private val context: Context) {
     }
 
     private companion object {
-        /** Три секунды звука: хватает на «Роза, ты тут» целиком. */
-        const val MAX_SAMPLES = 48_000
-        /** Тишина 400 мс: человек договорил. */
-        const val QUIET_FRAMES = 4
-        /** Не меньше 400 мс речи, иначе это скрип двери, а не обращение. */
-        const val MIN_SPEECH_FRAMES = 4
-        /** Не чаще одной проверки в 1,2 с. */
-        const val CHECK_PAUSE_MS = 1_200L
+        /** Четыре секунды звука: две попытки позвать подряд тоже поместятся. */
+        const val MAX_SAMPLES = 64_000
+        /** Тишина 600 мс: «Ро-за» с маленькой паузой не режется пополам. */
+        const val QUIET_FRAMES = 6
+        /** Не меньше 300 мс речи, иначе это скрип двери, а не обращение. */
+        const val MIN_SPEECH_FRAMES = 3
+        /** Не чаще одной проверки в полсекунды: три попытки подряд не теряются. */
+        const val CHECK_PAUSE_MS = 500L
         /** Нижний порог речи в единицах int16. */
         const val SPEECH_MIN = 280.0
     }
