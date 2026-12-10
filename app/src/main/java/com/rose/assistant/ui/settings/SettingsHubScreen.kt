@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -173,21 +174,29 @@ private fun HubBody(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 14.dp, bottom = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF17171A))
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Назад",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = "Настройки",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
-                    letterSpacing = 2.sp,
                 )
             }
 
@@ -195,84 +204,86 @@ private fun HubBody(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
                 text = "Всё, из чего собрана Rose: мозги, голос, характер и руки.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                modifier = Modifier.padding(start = 16.dp, top = 2.dp, bottom = 18.dp),
+                modifier = Modifier.padding(bottom = 18.dp),
             )
 
-            HUB_ENTRIES.forEachIndexed { index, entry ->
-                HubCard(
-                    title = entry.title,
-                    caption = entry.caption,
-                    icon = entry.icon,
-                    onClick = { onOpen(entry.section) },
-                )
-                if (index != HUB_ENTRIES.lastIndex) Spacer(Modifier.height(12.dp))
-            }
+            // Три группы вместо пятнадцати отдельных коробок: меньше шума, яснее.
+            HubGroup(HUB_ENTRIES.subList(0, 6), onOpen)
+            Spacer(Modifier.height(16.dp))
+            HubGroup(HUB_ENTRIES.subList(6, 11), onOpen)
+            Spacer(Modifier.height(16.dp))
+            HubGroup(HUB_ENTRIES.subList(11, HUB_ENTRIES.size), onOpen)
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(110.dp))
         }
     }
 }
 
 @Composable
-private fun HubCard(
-    title: String,
-    caption: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)),
+private fun HubGroup(entries: List<HubEntry>, onOpen: (SettingsSection) -> Unit) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF101013)),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        entries.forEachIndexed { index, entry ->
+            HubRow(entry) { onOpen(entry.section) }
+            if (index != entries.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 60.dp)
+                        .height(1.dp)
+                        .background(Color(0x12FFFFFF)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubRow(entry: HubEntry, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0xFF1A1A1E)),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                RoseBlood.copy(alpha = 0.20f),
-                                RoseBloodDeep.copy(alpha = 0.10f),
-                            ),
-                        ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = RoseBlood,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                )
-            }
             Icon(
-                imageVector = Icons.Filled.ChevronRight,
+                imageVector = entry.icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
         }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = entry.caption,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            )
+        }
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
