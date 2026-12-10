@@ -2,7 +2,6 @@ package com.rose.assistant.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -46,7 +45,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,8 +58,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +99,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.UiMessage
+import com.rose.assistant.data.AttachmentKind
+import com.rose.assistant.data.AttachmentStore
+import com.rose.assistant.data.MAX_ATTACHMENTS
+import com.rose.assistant.data.PendingAttachment
+import com.rose.assistant.data.fileExtension
 import com.rose.assistant.data.modelOption
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 import com.rose.assistant.ui.theme.RoseBlood
@@ -106,7 +117,7 @@ fun MainScreen(
     messages: List<UiMessage>,
     partial: String,
     banner: String?,
-    pendingImage: String?,
+    pendingAttachments: List<PendingAttachment>,
     draft: String,
     onDraftChange: (String) -> Unit,
     level: Float,
@@ -116,8 +127,10 @@ fun MainScreen(
     onStopAndSend: () -> Unit,
     onSendDraft: () -> Unit,
     onReact: (Long, String?) -> Unit,
-    onAttachImage: (Uri) -> Unit,
-    onClearImage: () -> Unit,
+    onAttachImages: (List<Uri>) -> Unit,
+    onAttachFiles: (List<Uri>) -> Unit,
+    onRemoveAttachment: (Int) -> Unit,
+    onClearAttachments: () -> Unit,
     model: String,
     onOpenModel: () -> Unit,
     onDismissBanner: () -> Unit,
@@ -131,13 +144,33 @@ fun MainScreen(
     }
 
     val imageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) onAttachImage(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENTS),
+    ) { uris ->
+        if (uris.isNotEmpty()) onAttachImages(uris)
     }
-    val onPickImage: () -> Unit = {
+    val onPickImages: () -> Unit = {
         imageLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+
+    val fileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) onAttachFiles(uris)
+    }
+    val onPickFiles: () -> Unit = {
+        // Текст и код: PDF и бинарники сознательно не зовём, их всё равно не читаем.
+        fileLauncher.launch(
+            arrayOf(
+                "text/*",
+                "application/json",
+                "application/xml",
+                "application/javascript",
+                "application/x-yaml",
+                "application/x-sh",
+                "application/octet-stream",
+            ),
         )
     }
 
@@ -269,14 +302,16 @@ fun MainScreen(
             Composer(
                 draft = draft,
                 onDraftChange = onDraftChange,
-                canSend = (draft.isNotBlank() || pendingImage != null) &&
+                canSend = (draft.isNotBlank() || pendingAttachments.isNotEmpty()) &&
                     status != RoseStatus.THINKING,
                 status = status,
                 partial = partial,
-                pendingImage = pendingImage,
+                pendingAttachments = pendingAttachments,
                 level = level,
-                onAttach = onPickImage,
-                onClearImage = onClearImage,
+                onAttachImages = onPickImages,
+                onAttachFiles = onPickFiles,
+                onRemoveAttachment = onRemoveAttachment,
+                onClearAttachments = onClearAttachments,
                 onSend = onSendDraft,
                 onMicClick = onMicClick,
                 onCancelListening = onCancelListening,
@@ -385,48 +420,30 @@ private fun Composer(
     canSend: Boolean,
     status: RoseStatus,
     partial: String,
-    pendingImage: String?,
+    pendingAttachments: List<PendingAttachment>,
     level: Float,
-    onAttach: () -> Unit,
-    onClearImage: () -> Unit,
+    onAttachImages: () -> Unit,
+    onAttachFiles: () -> Unit,
+    onRemoveAttachment: (Int) -> Unit,
+    onClearAttachments: () -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit,
     onCancelListening: () -> Unit,
     onStopListening: () -> Unit,
     onStopAndSend: () -> Unit,
 ) {
+    var attachMenu by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp),
     ) {
-        if (pendingImage != null) {
-            val bitmap = remember(pendingImage) { BitmapFactory.decodeFile(pendingImage) }
-            Row(
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Приложенное фото",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Фото приложено. Спроси про него или отправь так.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onClearImage) {
-                    Text("Убрать", style = MaterialTheme.typography.bodySmall)
-                }
-            }
+        if (pendingAttachments.isNotEmpty()) {
+            AttachmentStrip(
+                attachments = pendingAttachments,
+                onRemove = onRemoveAttachment,
+                onClear = onClearAttachments,
+            )
         }
 
         AnimatedVisibility(
@@ -473,14 +490,41 @@ private fun Composer(
                             modifier = Modifier.padding(start = 8.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = onAttach) {
-                                Icon(
-                                    imageVector = Icons.Filled.AttachFile,
-                                    contentDescription = "Приложить фото",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        .copy(alpha = 0.8f),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                            Box {
+                                IconButton(onClick = { attachMenu = true }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AttachFile,
+                                        contentDescription = "Приложить вложение",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            .copy(alpha = 0.8f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = attachMenu,
+                                    onDismissRequest = { attachMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Фото и снимки") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            attachMenu = false
+                                            onAttachImages()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Текст и код") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Description, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            attachMenu = false
+                                            onAttachFiles()
+                                        },
+                                    )
+                                }
                             }
                             BasicTextField(
                                 value = draft,
@@ -522,6 +566,113 @@ private fun Composer(
                 }
             }
         }
+    }
+}
+
+/**
+ * Полка выбранных вложений: миниатюры декодируются с inSampleSize,
+ * у каждого чипа есть крестик, справа — счётчик лимита и «Убрать все».
+ */
+@Composable
+private fun AttachmentStrip(
+    attachments: List<PendingAttachment>,
+    onRemove: (Int) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Вложения ${attachments.size} из $MAX_ATTACHMENTS",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onClear,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                Text("Убрать все", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(attachments, key = { _, item -> item.path }) { index, item ->
+                AttachmentChip(item = item, onRemove = { onRemove(index) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentChip(item: PendingAttachment, onRemove: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.size(64.dp)) {
+        if (item.kind == AttachmentKind.IMAGE) {
+            val bitmap = remember(item.path) {
+                AttachmentStore.decodeSampled(item.path, 160)
+            }
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(shape),
+                )
+            } else {
+                FileChip(item.name)
+            }
+        } else {
+            FileChip(item.name)
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(2.dp)
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable { onRemove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Убрать ${item.name}",
+                tint = Color.White,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FileChip(name: String) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                shape = shape,
+            )
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Description,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = fileExtension(name).uppercase().ifBlank { "FILE" },
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
     }
 }
 

@@ -147,7 +147,7 @@ fun RoseApp(
                         messages = vm.messages,
                         partial = vm.partial,
                         banner = vm.banner,
-                        pendingImage = vm.pendingImage,
+                        pendingAttachments = vm.pendingAttachments,
                         draft = vm.draft,
                         onDraftChange = vm::updateDraft,
                         level = vm.level,
@@ -157,8 +157,10 @@ fun RoseApp(
                         onStopAndSend = vm::stopListeningAndSend,
                         onSendDraft = vm::sendDraft,
                         onReact = vm::setReaction,
-                        onAttachImage = vm::attachImage,
-                        onClearImage = vm::clearImage,
+                        onAttachImages = vm::attachImages,
+                        onAttachFiles = vm::attachFiles,
+                        onRemoveAttachment = vm::removeAttachment,
+                        onClearAttachments = vm::clearAttachments,
                         model = vm.settings.model,
                         onOpenModel = {
                             moreEntry = SettingsSection.BRAIN

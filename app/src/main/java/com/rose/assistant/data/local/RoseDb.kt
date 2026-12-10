@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 8) {
+class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 9) {
 
     private fun createChatTable(db: SQLiteDatabase) {
         db.execSQL(
@@ -17,7 +17,8 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 8) {
                 kind TEXT,
                 payload TEXT,
                 created_at INTEGER NOT NULL,
-                reaction TEXT
+                reaction TEXT,
+                attachments TEXT
             )
             """.trimIndent(),
         )
@@ -208,6 +209,7 @@ class RoseDb(context: Context) : SQLiteOpenHelper(context, "rose.db", null, 8) {
         if (oldVersion < 6) createNotesTable(db)
         if (oldVersion < 7) createEpisodesTable(db)
         if (oldVersion < 8) addColumnIfMissing(db, "chat_messages", "reaction", "TEXT")
+        if (oldVersion < 9) addColumnIfMissing(db, "chat_messages", "attachments", "TEXT")
     }
 
     /** ALTER без падения, если колонка уже есть (свежая установка). */

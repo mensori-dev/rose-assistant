@@ -7,8 +7,9 @@ import com.rose.assistant.CrashLog
 
 /**
  * Служба доступности: это и есть глаза и руки Rose. Система держит её живой,
- * Rose через [RoseEyes] читает экран и жмёт кнопки. Ничего не делает без
- * команды: события окна только принимает, сам экран не обшаривает.
+ * Rose через [RoseEyes] читает экран и жмёт кнопки. Экран сам не обшаривает:
+ * из событий берёт только смену активного окна, чтобы островок понимал
+ * контекст (видео, игра, заметки). Дальше действует по команде.
  *
  * Любой сбой внутри службы пишем в журнал: Android в этом случае показывает
  * «Сервис работает некорректно» и отключает глаза, а без записи причину не
@@ -27,10 +28,16 @@ class RoseAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Намеренно пусто: Rose действует по команде, а не следит фоном.
-        // Падение здесь тоже пишем: система считает службу сломанной.
+        // Намеренно минимум: фон не сканируем, но запоминаем пакет активного
+        // окна. Это единственный сигнал, по которому островок решает, уместно
+        // ли быть заметным. Имя пакета не логируется и никуда не пишется.
         try {
-            event?.packageName
+            if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val pkg = event.packageName?.toString()
+                if (!pkg.isNullOrBlank() && pkg != packageName && pkg != SYSTEM_UI) {
+                    RoseEyes.reportForeground(pkg)
+                }
+            }
         } catch (t: Throwable) {
             CrashLog.write("eyes", "событие упало: $t")
         }
@@ -62,5 +69,10 @@ class RoseAccessibilityService : AccessibilityService() {
             CrashLog.write("eyes", "onDestroy упал: $t")
         }
         super.onDestroy()
+    }
+
+    private companion object {
+        /** Шторка и клавиатура не должны затирать контекст приложения под ними. */
+        const val SYSTEM_UI = "com.android.systemui"
     }
 }

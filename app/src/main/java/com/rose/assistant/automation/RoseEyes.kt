@@ -88,12 +88,30 @@ object RoseEyes {
     @Volatile
     private var connected: RoseAccessibilityService? = null
 
+    /**
+     * Приложение на переднем плане. Служба доступности кладёт сюда только имя
+     * пакета, без истории и без записи в журнал: островку хватает ответа
+     * «видео это или текст». Живёт в памяти до следующей смены окна.
+     */
+    @Volatile
+    private var foregroundPackage: String? = null
+
+    fun reportForeground(pkg: String?) {
+        foregroundPackage = pkg
+    }
+
+    fun foreground(): String? = foregroundPackage
+
     fun attach(service: RoseAccessibilityService) {
         connected = service
     }
 
     fun detach(service: RoseAccessibilityService) {
-        if (connected === service) connected = null
+        if (connected === service) {
+            connected = null
+            // Без службы контекст неизвестен: не держим старое приложение.
+            foregroundPackage = null
+        }
     }
 
     fun isConnected(): Boolean = connected != null

@@ -17,8 +17,8 @@ import java.util.Locale
 data class ChatMessage(
     val role: String,
     val content: String,
-    /** JPEG в base64 без заголовка data:, только для последнего фото. */
-    val imageBase64: String? = null,
+    /** JPEG в base64 без заголовка data:, до MAX_ATTACHMENTS штук. */
+    val images: List<String> = emptyList(),
 )
 
 open class ChatException(message: String) : Exception(message)
@@ -49,14 +49,14 @@ class ChatClient {
     ): String = withContext(Dispatchers.IO) {
         // Один и тот же срез истории: и для проверки картинок, и для запроса.
         val recent = history.takeLast(24)
-        val hasImages = recent.any { it.imageBase64 != null }
+        val hasImages = recent.any { it.images.isNotEmpty() }
 
         var model = settings.model
         var switched = false
         val fallback = if (hasImages) fallbackFor(settings, model, visionFallback) else null
 
         if (hasImages) {
-            val images = recent.count { it.imageBase64 != null }
+            val images = recent.sumOf { it.images.size }
             // Диагностика: по логу видно, какая модель получила фото.
             CrashLog.write("vision", "фото $images шт → $model @ ${hostOf(settings.apiUrl)}")
         }
@@ -139,28 +139,35 @@ class ChatClient {
                     }
                     put(JSONObject().put("role", "system").put("content", systemText))
                     recent.forEach { message ->
-                        val image = message.imageBase64
-                        val content = if (image != null) {
+                        val content = if (message.images.isNotEmpty()) {
                             JSONArray().apply {
                                 put(
                                     JSONObject()
                                         .put("type", "text")
                                         .put(
                                             "text",
-                                            message.content.ifBlank { "Что на этом фото?" },
+                                            message.content.ifBlank {
+                                                if (message.images.size == 1) {
+                                                    "Что на этом фото?"
+                                                } else {
+                                                    "Что на этих фото?"
+                                                }
+                                            },
                                         ),
                                 )
-                                put(
-                                    JSONObject()
-                                        .put("type", "image_url")
-                                        .put(
-                                            "image_url",
-                                            JSONObject().put(
-                                                "url",
-                                                "data:image/jpeg;base64,$image",
+                                message.images.forEach { image ->
+                                    put(
+                                        JSONObject()
+                                            .put("type", "image_url")
+                                            .put(
+                                                "image_url",
+                                                JSONObject().put(
+                                                    "url",
+                                                    "data:image/jpeg;base64,$image",
+                                                ),
                                             ),
-                                        ),
-                                )
+                                    )
+                                }
                             }
                         } else {
                             message.content

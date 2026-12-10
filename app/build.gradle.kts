@@ -14,8 +14,8 @@ android {
         applicationId = "com.rose.assistant"
         minSdk = 30
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.16.0"
+        versionCode = 35
+        versionName = "0.17.0"
 
         ndk {
             // По умолчанию в APK только arm64: так он и уходит в релиз.

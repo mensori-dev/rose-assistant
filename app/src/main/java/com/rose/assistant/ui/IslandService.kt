@@ -13,10 +13,13 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.snapshotFlow
@@ -34,15 +37,23 @@ import com.rose.assistant.RoseApplication
 import com.rose.assistant.RoseStatus
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.UiMessage
+import com.rose.assistant.automation.RoseEyes
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SettingsStore
+import com.rose.assistant.data.reminders.ReminderStore
+import com.rose.assistant.ui.island.AmbientNudge
 import com.rose.assistant.ui.island.IslandActions
+import com.rose.assistant.ui.island.IslandBehaviorController
+import com.rose.assistant.ui.island.IslandCopy
 import com.rose.assistant.ui.island.IslandFrame
 import com.rose.assistant.ui.island.IslandGeometry
 import com.rose.assistant.ui.island.IslandHost
+import com.rose.assistant.ui.island.IslandNudgeQueue
 import com.rose.assistant.ui.island.IslandScreen
+import com.rose.assistant.ui.island.IslandSpec
 import com.rose.assistant.ui.island.IslandUi
 import com.rose.assistant.ui.island.PillBox
+import com.rose.assistant.ui.island.WindowGeom
 import com.rose.assistant.ui.theme.RoseTheme
 import com.rose.assistant.voice.Voice
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -65,9 +77,11 @@ import kotlin.random.Random
  * раскрытии и складывается обратно при закрытии. Размеры и позиции ведёт
  * пружина (SpringKit), содержимое проявляется лесенкой, стоп молчит.
  *
- * 09.12 переписан на Compose: окно живёт в двух статических геометриях
- * (пилюля с хитбоксом и полный экран), меняется только на границе жеста,
- * а всю анимацию рисует Compose. Покадрового updateViewLayout больше нет.
+ * 09.12 переписан на Compose: окно живёт в статических геометриях и меняется
+ * только на границе события, а всю анимацию рисует Compose. Вечером 09.12
+ * геометрий стало три: пилюля в покое (чёрная капсула ровно по камере),
+ * активный остров (слушает/думает/говорит, 280×76) и полный экран для
+ * мини-чата (компактный верхний виджет). Послесвечение ответа ~3 секунды.
  */
 class IslandService : Service() {
 
@@ -82,9 +96,19 @@ class IslandService : Service() {
     private var observer: Job? = null
     private var hideJob: Job? = null
     private var roamJob: Job? = null
+    private var lingerJob: Job? = null
+    private var ambientJob: Job? = null
+    private var thinkJob: Job? = null
+    private var thinkStartedAt = 0L
+    private var nudgeShowJob: Job? = null
+    private lateinit var behavior: IslandBehaviorController
+    private val nudges = IslandNudgeQueue()
+    private val reminders by lazy { ReminderStore(this) }
     private var inForeground = false
     private var expanded = false
     private var closing = false
+    private var activeWindow = false
+    private var lastStatus = RoseStatus.IDLE
     private var windowFocusable = false
     private var settings = RoseSettings()
     private var cutoutCache: Rect? = null
@@ -99,6 +123,10 @@ class IslandService : Service() {
     private val actions = IslandActions(
         onOpen = { openChat() },
         onClose = { closeChat() },
+        onOpenApp = { openApp() },
+        onListen = { rose.onIslandMic() },
+        onTouch = { touchIsland() },
+        onSettled = { settleCompact() },
         onSend = { text -> sendFromChat(text) },
         onMic = { micFromChat() },
         onStop = { rose.requestStop() },
@@ -108,9 +136,13 @@ class IslandService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        com.rose.assistant.CrashLog.write("island", "service start build=$BUILD_TAG")
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         settings = SettingsStore(this).load()
         ui.settings = settings
+        behavior = IslandBehaviorController(this)
+        behavior.update(settings.islandAmbient, settings.islandNudges)
+        ui.behavior = behavior.refresh()
         // Голос грузим заранее: первый ответ не должен ждать диск.
         runCatching { Voice.preload(this, settings) }
     }
@@ -119,6 +151,7 @@ class IslandService : Service() {
         if (!startForegroundCompat()) return START_NOT_STICKY
         if (root == null) addOverlay()
         observe()
+        startAmbient()
         if (intent?.action == ACTION_WAKE) wakeUp()
         return START_STICKY
     }
@@ -213,11 +246,25 @@ class IslandService : Service() {
         }
         updateFrame()
         root = view
-        val lp = buildParams(false)
+        val lp = buildParams()
         params = lp
         try {
             windowManager.addView(view, lp)
             windowFocusable = false
+            com.rose.assistant.CrashLog.write(
+                "island",
+                "window add ok size=${lp.width}x${lp.height} at=${lp.x},${lp.y}" +
+                    " gravity=${lp.gravity} screen=${displayWidth()}x${displayHeight()}" +
+                    " cutout=${cutoutCache?.let { "${it.left},${it.top},${it.width()},${it.height()}" }}",
+            )
+            // Что система реально сделала с окном, а не что мы попросили.
+            view.post {
+                com.rose.assistant.CrashLog.write(
+                    "island",
+                    "window laid x=${view.x} y=${view.y} w=${view.width} h=${view.height}",
+                )
+            }
+            captureAnchor(view)
         } catch (t: Throwable) {
             com.rose.assistant.CrashLog.write("island", "add failed: $t")
             root = null
@@ -227,71 +274,137 @@ class IslandService : Service() {
 
     // ---------------------------------------------------------------- окно
 
-    private fun buildParams(expandedNow: Boolean): WindowManager.LayoutParams {
-        val pill = pillBox()
-        val hit = dp(HIT_DP)
+    /**
+     * Геометрия окна в пикселях. Дома никакой математики с вырезом: Android
+     * сам ставит оверлей на безопасную верхнюю границу под статус-баром,
+     * поэтому x = trim, y = 0, а горизонталь держит CENTER_HORIZONTAL.
+     * Размеры окон подобраны так, чтобы капсула всегда была в центре:
+     * 5dp запаса сверху и снизу в обоих состояниях.
+     */
+    private fun windowBox(): WindowGeom {
+        if (expanded) {
+            return WindowGeom(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                0,
+                0,
+            )
+        }
+        val hit = dp(IslandSpec.roamHit.value)
+        if (!settings.islandCameraHome) {
+            val box = if (activeWindow) activeBox(pillBox()) else pillBox()
+            return WindowGeom(box.width + hit * 2, box.height + hit * 2, box.left - hit, box.top - hit)
+        }
+        val pill = settings.islandPillWidth.coerceIn(80, 160)
+        val width = if (activeWindow) {
+            dp(IslandSpec.activeWindowWidth.value)
+        } else {
+            dp(pill + 24)
+        }
+        val height = dp(
+            if (activeWindow) IslandSpec.activeWindowHeight.value
+            else IslandSpec.restWindowHeight.value,
+        )
+        return WindowGeom(width, height, dp(settings.islandTrimX), dp(settings.islandTrimY).coerceAtLeast(0))
+    }
+
+    private fun buildParams(): WindowManager.LayoutParams {
+        val expandedNow = expanded
+        val win = windowBox()
         val flags = if (expandedNow) {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         } else {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
-        return WindowManager.LayoutParams(
-            if (expandedNow) {
-                WindowManager.LayoutParams.MATCH_PARENT
-            } else {
-                pill.width + hit * 2
-            },
-            if (expandedNow) {
-                WindowManager.LayoutParams.MATCH_PARENT
-            } else {
-                pill.height + hit * 2
-            },
+        val lp = WindowManager.LayoutParams(
+            win.width,
+            win.height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             flags,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
+        )
+        lp.apply {
+            // Дома окно стоит по центру горизонтали, x это только trim-сдвиг.
+            // Android сам выбирает безопасный верх под статус-баром, поэтому
+            // y = 0 и никакой драки с вырезом камеры.
+            gravity = if (!expandedNow && settings.islandCameraHome) {
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            } else {
+                Gravity.TOP or Gravity.START
+            }
             if (Build.VERSION.SDK_INT >= 28) {
-                layoutInDisplayCutoutMode =
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
             softInputMode = if (expandedNow) {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             } else {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
             }
-            x = if (expandedNow) 0 else pill.left - hit
-            y = if (expandedNow) 0 else pill.top - hit
-            if (Build.VERSION.SDK_INT >= 31) {
-                blurBehindRadius = if (expandedNow && blurAvailable()) BLUR_RADIUS else 0
-            }
+            x = win.x
+            y = win.y
         }
+        return lp
     }
 
     /**
      * Геометрия окна меняется только здесь и только по событию: открытие,
      * закрытие, смена настроек. В кадре анимации WindowManager не трогаем.
+     * Ошибку add/update больше не глотаем молча: пишем в лог с размерами,
+     * иначе окно тихо остаётся в старой рамке и режет Compose.
      */
     private fun applyWindow(focusable: Boolean) {
         val view = root ?: return
-        val lp = buildParams(expanded)
+        val lp = buildParams()
         params = lp
-        if (focusable != windowFocusable) {
+        val regrant = focusable != windowFocusable
+        if (regrant) {
             // Флаг NOT_FOCUSABLE нельзя поменять через updateViewLayout:
             // Android читает его только при добавлении окна.
             windowFocusable = focusable
-            com.rose.assistant.CrashLog.write(
-                "island",
-                "window expanded=$expanded focus=$focusable size=${lp.width}x${lp.height} at=${lp.x},${lp.y}",
-            )
-            runCatching { windowManager.removeView(view) }
-            runCatching { windowManager.addView(view, lp) }
-        } else {
-            runCatching { windowManager.updateViewLayout(view, lp) }
+        }
+        val result = runCatching {
+            if (regrant) {
+                windowManager.removeView(view)
+                windowManager.addView(view, lp)
+            } else {
+                windowManager.updateViewLayout(view, lp)
+            }
+        }
+        com.rose.assistant.CrashLog.write(
+            "island",
+            "window ${if (regrant) "re-add" else "update"} ok=${result.isSuccess}" +
+                " expanded=$expanded focus=$focusable size=${lp.width}x${lp.height}" +
+                " at=${lp.x},${lp.y} gravity=${lp.gravity}" +
+                (result.exceptionOrNull()?.let { " err=$it" } ?: ""),
+        )
+        if (!expanded) captureAnchor(view)
+    }
+
+    /**
+     * Якорь морфа: реальный центр пилюли на экране. Берём его у самого окна
+     * после раскладки, поэтому trimX/trimY и то, куда система поставила
+     * оверлей, учтены без догадок. Раскрытие и закрытие сходятся в одну точку.
+     */
+    private fun captureAnchor(view: View) {
+        view.post {
+            if (expanded) return@post
+            if (view.width <= 0 || view.height <= 0) return@post
+            val loc = IntArray(2)
+            view.getLocationOnScreen(loc)
+            val top = loc[1] + dp(IslandSpec.capsuleTop.value)
+            val cx = loc[0] + view.width / 2
+            if (cx != ui.anchorX || top != ui.anchorY) {
+                ui.anchorX = cx
+                ui.anchorY = top
+                com.rose.assistant.CrashLog.write("island", "anchor $cx,$top window=${loc[0]},${loc[1]}")
+            }
         }
     }
 
@@ -302,34 +415,50 @@ class IslandService : Service() {
 
     private fun updateFrame() {
         val pill = pillBox()
+        val act = activeBox(pill)
         val cut = cutout()
+        val hit = dp(IslandSpec.roamHit.value)
+        val home = settings.islandCameraHome
+        // Окно и капсула считаются одной и той же windowBox: winLeft/winTop
+        // это ровно lp.x/lp.y, поэтому локальные координаты Compose не могут
+        // уехать за границу окна и обрезаться.
+        val win = windowBox()
         ui.frame = IslandFrame(
             pillLeft = pill.left,
             pillTop = pill.top,
             pillWidth = pill.width,
             pillHeight = pill.height,
+            activeLeft = act.left,
+            activeTop = act.top,
+            activeWidth = act.width,
+            activeHeight = act.height,
+            cutoutTop = cut?.top ?: 0,
             cutoutBottom = cut?.bottom ?: 0,
-            hit = dp(HIT_DP),
-            cameraHome = settings.islandCameraHome,
+            statusBarTop = statusBarHeight(),
+            winLeft = win.x,
+            winTop = win.y,
+            hit = hit,
+            cameraHome = home,
         )
     }
 
-    /** Свёрнутая пилюля: ровно на вырез камеры, с запасом на чёрное. */
+    /**
+     * Свёрнутая пилюля: капсула 108×34dp ровно на камере. Дома её центр
+     * совпадает с центром выреза по обеим осям, а не прижимается к кромке.
+     */
     private fun pillBox(): PillBox {
         val screenW = displayWidth()
         val screenH = displayHeight()
         val cut = cutout()
-        val pad = dp(3)
-        val height = maxOf(mascotSize() + dp(8), dp(34), (cut?.height() ?: 0) + pad * 2)
-        val base = dp(168 + settings.islandWidthExtra).coerceIn(dp(128), panelWidth())
-        val width = maxOf(base, (cut?.width() ?: 0) + dp(22))
+        val width = dp(IslandSpec.pillWidth.value)
+        val height = dp(IslandSpec.pillHeight.value)
         val left: Int
         val top: Int
         if (settings.islandCameraHome) {
             val centerX = cut?.centerX() ?: (screenW / 2)
+            val centerY = cut?.centerY() ?: (statusBarHeight() + dp(12))
             left = centerX - width / 2 + dp(settings.islandTrimX)
-            val baseTop = if (cut != null) cut.top - pad else statusBarHeight() + dp(4)
-            top = baseTop + dp(settings.islandTrimY)
+            top = centerY - height / 2 + dp(settings.islandTrimY)
         } else if (roamX != null && roamY != null) {
             left = roamX ?: 0
             top = roamY ?: 0
@@ -343,6 +472,18 @@ class IslandService : Service() {
             width = width,
             height = height,
         )
+    }
+
+    /** Активный остров: широкая капсула, растёт из пилюли вниз. */
+    private fun activeBox(pill: PillBox): PillBox {
+        val screenW = displayWidth()
+        val screenH = displayHeight()
+        val width = dp(IslandSpec.activeWidth.value)
+        val height = dp(IslandSpec.activeHeight.value)
+        val center = pill.left + pill.width / 2
+        val left = (center - width / 2).coerceIn(dp(6), (screenW - width - dp(6)).coerceAtLeast(dp(6)))
+        val top = (pill.top + dp(2)).coerceIn(0, (screenH - height - dp(12)).coerceAtLeast(0))
+        return PillBox(left, top, width, height)
     }
 
     private fun cutout(): Rect? {
@@ -363,15 +504,21 @@ class IslandService : Service() {
         IslandGeometry.pickCutout(root?.rootWindowInsets?.displayCutout, displayWidth())
     }.getOrNull()
 
-    private fun blurAvailable(): Boolean =
-        Build.VERSION.SDK_INT >= 31 &&
-            runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
-
     // ------------------------------------------------------------- открытие
 
     private fun openChat() {
         if (expanded || closing) return
         com.rose.assistant.CrashLog.write("island", "open")
+        // Импульс превращается в чат по этой теме; сам баннер больше не нужен.
+        val nudge = ui.nudge
+        nudgeShowJob?.cancel()
+        ui.nudge = null
+        ui.chatTopic = nudge?.title.orEmpty()
+        lingerJob?.cancel()
+        ui.linger = false
+        ui.lingerSoft = false
+        ui.collapsing = false
+        ui.growOnLanding = false
         expanded = true
         closing = false
         hideJob?.cancel()
@@ -399,12 +546,16 @@ class IslandService : Service() {
             return
         }
         closing = true
+        // Морф складывается к текущему компакту; если жизнь вернётся по пути
+        // (микрофон), остров потом вырастет из пилюли, а не прыгнет размером.
+        ui.growOnLanding = !islandBusy()
         ui.closeRequested = true
     }
 
     /**
      * Вызывается Compose строго после пружины закрытия: карточка уже сложилась
-     * в пилюлю, поэтому окно можно безопасно сжать до её размера.
+     * в компакт, поэтому окно можно безопасно сжать. Если Rose ещё говорит,
+     * окно приземлится в активный остров, а не в пилюлю.
      */
     private fun finishClose() {
         if (!expanded) return
@@ -415,11 +566,59 @@ class IslandService : Service() {
         ui.closeRequested = false
         ui.typing = false
         ui.inputFocused = false
+        ui.collapsing = false
+        ui.chatTopic = ""
+        ui.draft = ""
+        ui.lingerSoft = false
         root?.isFocusableInTouchMode = false
         root?.clearFocus()
+        activeWindow = islandBusy()
+        // Сворачивали к пилюле, а Rose уже слушает: пилюля дорастёт до острова.
+        // В видео и ночью не растём: человеку сейчас не до островка.
+        ui.growOnLanding = ui.growOnLanding && activeWindow && ui.behavior.softLanding
         updateFrame()
         applyWindow(focusable = false)
         setupRoam()
+    }
+
+    /** Компактный остров сложился в пилюлю: сжимаем окно до её размера. */
+    private fun settleCompact() {
+        ui.collapsing = false
+        if (expanded || closing || islandBusy()) return
+        activeWindow = false
+        updateFrame()
+        applyWindow(focusable = false)
+    }
+
+    /** Остров занят разговором, уведомлением, задачей или послесвечением ответа. */
+    private fun islandBusy(): Boolean =
+        rose.status != RoseStatus.IDLE || ui.notice.isNotBlank() || ui.linger ||
+            ui.taskActive || ui.nudge != null
+
+    /**
+     * Касание острова: если человек тронул послесвечение или раскрытый чат,
+     * отсчёт авто-сворачивания начинается заново. Иначе остров уедет из-под
+     * пальца, пока он читает ответ.
+     */
+    private fun touchIsland() {
+        if (expanded) {
+            if (ui.inputFocused || ui.typing) return
+            scheduleAutoHide()
+        } else if (ui.linger) {
+            // Человек тронул послесвечение: окно живёт заново, но уже без спешки.
+            startLinger()
+        }
+    }
+
+    /** Полный чат: открываем приложение и мгновенно складываем остров. */
+    private fun openApp() {
+        hideKeyboard()
+        finishClose()
+        runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     private fun sendFromChat(text: String): Boolean {
@@ -451,20 +650,25 @@ class IslandService : Service() {
 
     private fun observe() {
         if (observer?.isActive == true) return
+        // Ленивый RoseViewModel нельзя собирать внутри snapshotFlow: блок
+        // исполняется в read-only snapshot, а конструктор пишет state
+        // (scheduleLoading). Трогаем его здесь, на главном потоке, и дальше
+        // читаем уже готовый vm.
+        val vm = rose
         observer = scope.launch {
             snapshotFlow {
                 UiState(
-                    status = rose.status,
-                    partial = rose.partial,
-                    banner = rose.banner,
-                    notice = rose.notice,
-                    level = rose.level,
-                    narration = rose.narration,
-                    messages = rose.messages,
-                    settings = rose.settings,
-                    taskActive = rose.taskActive,
-                    taskStep = rose.taskStep,
-                    taskMax = rose.taskMax,
+                    status = vm.status,
+                    partial = vm.partial,
+                    banner = vm.banner,
+                    notice = vm.notice,
+                    level = vm.level,
+                    narration = vm.narration,
+                    messages = vm.messages,
+                    settings = vm.settings,
+                    taskActive = vm.taskActive,
+                    taskStep = vm.taskStep,
+                    taskMax = vm.taskMax,
                 )
             }.distinctUntilChanged().collect { state ->
                 runCatching { applyState(state) }
@@ -479,9 +683,17 @@ class IslandService : Service() {
         val geometryChanged = old.islandCameraHome != settings.islandCameraHome ||
             old.islandTrimX != settings.islandTrimX ||
             old.islandTrimY != settings.islandTrimY ||
+            old.islandPillWidth != settings.islandPillWidth ||
             old.islandWidthExtra != settings.islandWidthExtra ||
             old.islandSize != settings.islandSize ||
             old.islandStyle != settings.islandStyle
+        val ambientChanged = old.islandAmbient != settings.islandAmbient ||
+            old.islandNudges != settings.islandNudges
+        if (ambientChanged) {
+            refreshBehavior()
+            // Выключили импульсы прямо во время показа: убираем сразу, не ждём TTL.
+            if (!settings.islandNudges) dismissNudge()
+        }
         if (!expanded && geometryChanged) {
             roamX = null
             roamY = null
@@ -498,7 +710,60 @@ class IslandService : Service() {
         ui.taskStep = next.taskStep
         ui.taskMax = next.taskMax
         ui.emotion = emotionFor(next)
-        ui.pillText = if (next.notice.isNotBlank()) next.notice else statusText(next)
+        val busy = next.status != RoseStatus.IDLE || next.notice.isNotBlank() ||
+            next.taskActive
+        // Послесвечение: короткий ответ ещё пару секунд светится на острове,
+        // даже если тумблер текста выключен. Тумблер решает только, видно ли
+        // сам текст ответа.
+        if (busy) {
+            // Живой разговор или весть важнее тихого импульса: уступаем сразу,
+            // не дожидаясь TTL, иначе остров продолжал бы показывать напоминание.
+            nudgeShowJob?.cancel()
+            ui.nudge = null
+            stopLinger()
+            ui.collapsing = false
+        } else if (
+            lastStatus == RoseStatus.SPEAKING &&
+            !expanded && !closing && !next.lastReply.isNullOrBlank()
+        ) {
+            // Видео и ночью послесвечения нет: ответ тихо уходит в пилюлю.
+            if (ui.behavior.softLanding) {
+                startLinger()
+            } else {
+                ui.linger = false
+                ui.lingerSoft = false
+            }
+        }
+        val thinking = next.status == RoseStatus.THINKING
+        val thinkingJustStarted = thinking && lastStatus != RoseStatus.THINKING
+        if (thinkingJustStarted) startThinkingText() else if (!thinking) stopThinkingText()
+        lastStatus = next.status
+        // Текст живёт только в активном острове; пилюля в покое молчит.
+        ui.pillText = when {
+            next.notice.isNotBlank() -> next.notice
+            next.status == RoseStatus.LISTENING -> next.partial.ifBlank { "Слушаю…" }
+            next.status == RoseStatus.THINKING -> IslandCopy.thinking(thinkElapsed())
+            next.status == RoseStatus.SPEAKING -> next.narration.ifBlank {
+                next.lastReply.orEmpty().ifBlank { "Говорю…" }
+            }
+            next.taskActive && next.taskMax > 0 -> "шаг ${next.taskStep} из ${next.taskMax}"
+            ui.linger -> when {
+                settings.islandShowReply -> next.lastReply.orEmpty()
+                else -> IslandCopy.lingerHint()
+            }
+            else -> ""
+        }
+        // Активность растягивает окно в широкий остров; тишина складывает его.
+        val windowActive = busy || ui.linger || ui.nudge != null
+        if (!expanded && !closing) {
+            if (windowActive && !activeWindow) {
+                activeWindow = true
+                updateFrame()
+                applyWindow(focusable = false)
+            } else if (!windowActive && activeWindow && !ui.collapsing) {
+                ui.collapsing = true
+            }
+        }
         // Пилюля дышит в такт голосу: и когда слушает, и когда говорит.
         ui.voiceLevel = when (next.status) {
             RoseStatus.LISTENING -> next.level
@@ -530,12 +795,159 @@ class IslandService : Service() {
             return
         }
         hideJob?.cancel()
+        // Ночью и в видео чат сворачивается быстрее, в учёбе — заметно позже.
+        val seconds = (settings.islandAutoHide * ui.behavior.autoHideScale)
+            .roundToInt()
+            .coerceAtLeast(3)
         hideJob = scope.launch {
-            delay(settings.islandAutoHide * 1000L)
+            delay(seconds * 1000L)
             if (ui.inputFocused || ui.typing) return@launch
             if (expanded && !closing) closeChat()
         }
     }
+
+    // ------------------------------------------------- послесвечение и статус
+
+    /**
+     * Послесвечение в две фазы: сначала ответ (или «Слушаю, если что…»), потом
+     * мягкое затухание. Длительность берётся у поведения: ночью короче, в учёбе
+     * дольше, в видео послесвечения нет вовсе.
+     */
+    private fun startLinger() {
+        lingerJob?.cancel()
+        ui.linger = true
+        ui.lingerSoft = false
+        val total = ui.behavior.lingerMs.coerceIn(900L, 8_000L)
+        val softAt = (total * 0.6f).toLong()
+        lingerJob = scope.launch {
+            delay(softAt)
+            ui.lingerSoft = true
+            delay(total - softAt)
+            ui.linger = false
+            ui.lingerSoft = false
+            if (!islandBusy() && !expanded && !closing) ui.collapsing = true
+        }
+    }
+
+    private fun stopLinger() {
+        lingerJob?.cancel()
+        lingerJob = null
+        ui.linger = false
+        ui.lingerSoft = false
+    }
+
+    /**
+     * «Думаю…» не должно врать на длинном запросе. Таймер живёт в службе:
+     * композиция пересоздаётся, а фраза обязана доехать до второй и третьей
+     * ступени даже если окно пересобралось.
+     */
+    private fun startThinkingText() {
+        thinkJob?.cancel()
+        thinkStartedAt = SystemClock.elapsedRealtime()
+        thinkJob = scope.launch {
+            delay(IslandCopy.THINK_DEEP_MS)
+            if (ui.notice.isBlank() && rose.status == RoseStatus.THINKING) {
+                ui.pillText = IslandCopy.thinking(thinkElapsed())
+            }
+            delay(IslandCopy.THINK_LONG_MS - IslandCopy.THINK_DEEP_MS)
+            if (ui.notice.isBlank() && rose.status == RoseStatus.THINKING) {
+                ui.pillText = IslandCopy.thinking(thinkElapsed())
+            }
+        }
+    }
+
+    private fun stopThinkingText() {
+        thinkJob?.cancel()
+        thinkJob = null
+        thinkStartedAt = 0L
+    }
+
+    private fun thinkElapsed(): Long =
+        if (thinkStartedAt <= 0L) 0L else SystemClock.elapsedRealtime() - thinkStartedAt
+
+    // ------------------------------------------------------- тихий контекст
+
+    private fun startAmbient() {
+        if (ambientJob?.isActive == true) return
+        ambientJob = scope.launch {
+            while (isActive) {
+                runCatching { refreshBehavior() }
+                    .onFailure { com.rose.assistant.CrashLog.write("island", "behavior failed: $it") }
+                runCatching { maybeNudge() }
+                    .onFailure { com.rose.assistant.CrashLog.write("island", "nudge failed: $it") }
+                delay(60_000L)
+            }
+        }
+    }
+
+    private fun refreshBehavior() {
+        if (!::behavior.isInitialized) return
+        behavior.update(settings.islandAmbient, settings.islandNudges)
+        behavior.onForeground(RoseEyes.foreground())
+        val next = behavior.refresh()
+        if (next != ui.behavior) ui.behavior = next
+    }
+
+    /**
+     * Один тик тихого импульса. Проверяем не «есть ли напоминание», а «уместно
+     * ли сейчас»: покой, экран включён, зона разрешает, человек ничего не делает.
+     */
+    private suspend fun maybeNudge() {
+        if (!settings.islandNudges || expanded || closing || ui.collapsing) return
+        if (ui.nudge != null || islandBusy()) return
+        if (!ui.behavior.nudges) return
+        if (!screenOn()) return
+        val now = System.currentTimeMillis()
+        val reminder = withContext(Dispatchers.IO) {
+            runCatching { reminders.upcoming(now).firstOrNull() }
+                .getOrNull()
+        } ?: return
+        val delta = reminder.at - now
+        if (delta <= 0L || delta > NUDGE_WINDOW_MS) return
+        val minutes = (delta / 60_000L).toInt().coerceAtLeast(1)
+        val nudge = AmbientNudge(
+            id = "reminder:${reminder.id}:${reminder.at}",
+            title = IslandCopy.nudgeTitle(reminder.text, minutes),
+            topic = reminder.text,
+            priority = 2,
+            reason = "reminder",
+        )
+        if (!nudges.offer(nudge, now)) return
+        showNudge(nudge)
+    }
+
+    /**
+     * Показ импульса: сначала окно, потом содержимое. Новая капсула не должна
+     * на кадр оказаться шире окна и обрезаться. Геометрия меняется только на
+     * границе события, в кадрах пружины WindowManager не трогаем.
+     */
+    private fun showNudge(nudge: AmbientNudge) {
+        com.rose.assistant.CrashLog.write("island", "nudge ${nudge.id}")
+        nudgeShowJob?.cancel()
+        // Если компакт как раз складывался, отменяем уход: импульс и есть
+        // новая причина остаться. Окно при этом уже активно.
+        ui.collapsing = false
+        activeWindow = true
+        updateFrame()
+        applyWindow(focusable = false)
+        ui.nudge = nudge
+        nudgeShowJob = scope.launch {
+            delay(nudge.ttlMs)
+            dismissNudge()
+        }
+    }
+
+    private fun dismissNudge() {
+        nudgeShowJob?.cancel()
+        nudgeShowJob = null
+        if (ui.nudge == null) return
+        ui.nudge = null
+        if (!islandBusy() && !expanded && !closing) ui.collapsing = true
+    }
+
+    private fun screenOn(): Boolean = runCatching {
+        (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+    }.getOrDefault(true)
 
     // ------------------------------------------------------------------ прогулки
 
@@ -598,7 +1010,7 @@ class IslandService : Service() {
         return when (next.status) {
             RoseStatus.LISTENING ->
                 if (next.partial.isBlank()) "Слушаю…" else next.partial
-            RoseStatus.THINKING -> "Думаю…"
+            RoseStatus.THINKING -> IslandCopy.thinking(thinkElapsed())
             RoseStatus.SPEAKING ->
                 next.narration.ifBlank {
                     if (settings.islandShowReply) {
@@ -621,18 +1033,6 @@ class IslandService : Service() {
         RoseStatus.THINKING -> AvatarEmotion.THINKING
         RoseStatus.SPEAKING -> AvatarEmotion.TALKING
         else -> RoseFace.emotionOf(next.lastReply.orEmpty())
-    }
-
-    private fun mascotSize(): Int = when (settings.islandSize.coerceIn(0, 2)) {
-        0 -> dp(24)
-        1 -> dp(30)
-        else -> dp(38)
-    }
-
-    private fun panelWidth(): Int = when (settings.islandSize.coerceIn(0, 2)) {
-        0 -> dp(292)
-        1 -> dp(330)
-        else -> dp(372)
     }
 
     private fun statusBarHeight(): Int {
@@ -665,6 +1065,9 @@ class IslandService : Service() {
         observer?.cancel()
         roamJob?.cancel()
         hideJob?.cancel()
+        ambientJob?.cancel()
+        thinkJob?.cancel()
+        nudgeShowJob?.cancel()
         scope.cancel()
         host.stop()
         root?.let { view -> runCatching { windowManager.removeView(view) } }
@@ -695,8 +1098,10 @@ class IslandService : Service() {
         private const val CHANNEL = "rose_island"
         private const val NOTIFICATION_ID = 7321
         private const val ACTION_WAKE = "com.rose.assistant.island.action.WAKE"
-        private const val HIT_DP = 14
-        private const val BLUR_RADIUS = 26
+        /** Напоминание всплывает, когда до него меньше получаса. */
+        private const val NUDGE_WINDOW_MS = 30 * 60_000L
+        /** Метка сборки в логе: по ней видно, какой APK реально стоит. */
+        private const val BUILD_TAG = "ambient"
 
         @Volatile private var running = false
 

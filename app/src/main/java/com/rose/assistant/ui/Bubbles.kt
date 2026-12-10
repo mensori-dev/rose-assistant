@@ -1,6 +1,5 @@
 package com.rose.assistant.ui
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -40,13 +41,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rose.assistant.UiMessage
+import com.rose.assistant.data.AttachmentKind
+import com.rose.assistant.data.AttachmentStore
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,20 +127,16 @@ fun MessageBubble(
                     .padding(horizontal = 18.dp, vertical = 12.dp),
             ) {
                 Column {
-                    message.image?.let { path ->
-                        val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "Фото",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .widthIn(max = 240.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                            )
-                            if (message.text.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                            }
+                    val hasAttachments = message.attachments.isNotEmpty() ||
+                        message.image != null
+                    if (hasAttachments) {
+                        AttachmentGallery(
+                            message = message,
+                            fromUser = fromUser,
+                            textColor = if (fromUser) Color(0xFFFFF1F3) else null,
+                        )
+                        if (message.text.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
                     if (message.text.isNotBlank()) {
@@ -164,6 +166,74 @@ fun MessageBubble(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AttachmentGallery(
+    message: UiMessage,
+    fromUser: Boolean,
+    textColor: Color?,
+) {
+    val context = LocalContext.current
+    val images = if (message.attachments.any { it.kind == AttachmentKind.IMAGE }) {
+        message.attachments
+            .filter { it.kind == AttachmentKind.IMAGE }
+            .map { it.name to AttachmentStore.absolutePath(context, it) }
+    } else {
+        // Старые сообщения писали одно фото в image: показываем как раньше.
+        message.image?.let { path -> listOf(File(path).name to path) }.orEmpty()
+    }
+    val files = message.attachments.filter { it.kind == AttachmentKind.TEXT }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (images.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.widthIn(max = 300.dp),
+            ) {
+                items(images, key = { it.second }) { (name, path) ->
+                    val bitmap = remember(path) {
+                        AttachmentStore.decodeSampled(path, 360)
+                    }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
+                    } else {
+                        FileTile(name, textColor, Modifier.size(96.dp))
+                    }
+                }
+            }
+        }
+        files.forEach { item ->
+            FileTile(item.name, textColor, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun FileTile(name: String, textColor: Color?, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (textColor != null) 0.18f else 0.6f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "📄", fontSize = 15.sp)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodySmall,
+            color = textColor ?: MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

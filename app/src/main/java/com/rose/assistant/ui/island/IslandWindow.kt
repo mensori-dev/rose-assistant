@@ -5,6 +5,7 @@ import android.view.DisplayCutout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -42,6 +43,48 @@ class IslandHost : LifecycleOwner, SavedStateRegistryOwner {
     }
 }
 
+/**
+ * Канон размеров острова. Одна таблица для службы (пиксели) и композиции
+ * (dp): пилюля, активный остров и раскрытый мини-чат нигде не расходятся.
+ *
+ * 09.12, ночь: геометрия переехала на «окно ставит система, контент считает
+ * от выреза». Окно в покое и в активности живёт по центру (CENTER_HORIZONTAL),
+ * а не по ручному x из cutout.left, поэтому окно и Compose не могут разъехаться
+ * на пол-ширины. Окно при этом заметно больше капсулы: запас по краям и есть
+ * хитбокс, а обрезать анимацию физически нечем.
+ */
+object IslandSpec {
+    /** Капсула в покое: ровно по камере, чистый OLED-чёрный. */
+    val pillWidth = 104.dp
+    val pillHeight = 34.dp
+    val pillCorner = 50f
+
+    /** Окно покоя: капсула по центру сверху плюс невидимая полоса под пальцы. */
+    val restWindowWidth = 128.dp
+    val restWindowHeight = 59.dp
+    /** Отступ капсулы от верха окна и запас на тап под ней. */
+    val capsuleTop = 5.dp
+    val hitBelow = 20.dp
+
+    /** Активность: слушает, думает, отвечает короткой фразой. */
+    val activeWidth = 280.dp
+    val activeHeight = 68.dp
+    val activeCorner = 34.dp
+
+    /** Окно активности 300×93: та же полоса 20dp под капсулой. */
+    val activeWindowWidth = 300.dp
+    val activeWindowHeight = 93.dp
+
+    /** Раскрытие: компактный верхний виджет мини-чата. */
+    val expandedMargin = 12.dp
+    val expandedTopGap = 6.dp
+    val expandedCorner = 36.dp
+    val expandedHeights = listOf(260.dp, 280.dp, 300.dp)
+
+    /** Хитбокс в режиме прогулки, где окно ставится вручную. */
+    val roamHit = 14.dp
+}
+
 /** Пилюля в экранных координатах: то, что видит человек и что накрывает вырез. */
 data class PillBox(
     val left: Int,
@@ -51,15 +94,36 @@ data class PillBox(
 )
 
 /**
- * Геометрия островка, которую читает Compose. Координаты в пикселях экрана,
- * чтобы морф расширения стартовал ровно из камеры, а не из угла окна.
+ * Окно оверлея в пикселях экрана (левый верхний угол дисплея, не клиента).
+ * Одна таблица и для WindowManager, и для Compose: разъехаться координатам
+ * внутри окна и снаружи больше неоткуда.
+ */
+data class WindowGeom(
+    val width: Int,
+    val height: Int,
+    val x: Int,
+    val y: Int,
+)
+
+/**
+ * Геометрия островка, которую читает Compose. Всё в пикселях экрана:
+ * winLeft/winTop — начало текущего окна, остальные прямоугольники абсолютные,
+ * поэтому композиция приводит их к локальным координатам одним вычитанием.
  */
 data class IslandFrame(
     val pillLeft: Int = 0,
     val pillTop: Int = 0,
     val pillWidth: Int = 0,
     val pillHeight: Int = 0,
+    val activeLeft: Int = 0,
+    val activeTop: Int = 0,
+    val activeWidth: Int = 0,
+    val activeHeight: Int = 0,
+    val cutoutTop: Int = 0,
     val cutoutBottom: Int = 0,
+    val statusBarTop: Int = 0,
+    val winLeft: Int = 0,
+    val winTop: Int = 0,
     val hit: Int = 0,
     val cameraHome: Boolean = true,
 )
@@ -68,6 +132,14 @@ data class IslandFrame(
 class IslandActions(
     val onOpen: () -> Unit = {},
     val onClose: () -> Unit = {},
+    /** Открыть полный чат в приложении. */
+    val onOpenApp: () -> Unit = {},
+    /** Долгий тап: сразу слушать, без раскрытия чата. */
+    val onListen: () -> Unit = {},
+    /** Любое касание острова: продлить послесвечение или авто-скрытие. */
+    val onTouch: () -> Unit = {},
+    /** Компактный остров сложился в пилюлю: служба сжимает окно. */
+    val onSettled: () -> Unit = {},
     /** true — сообщение принято и ушло в чат; false — Rose ещё думает. */
     val onSend: (String) -> Boolean = { true },
     val onMic: () -> Unit = {},
@@ -83,8 +155,24 @@ class IslandUi {
     var settings by mutableStateOf(RoseSettings())
     var open by mutableStateOf(false)
     var closeRequested by mutableStateOf(false)
+    /** Служба просит компактный остров сложиться; после пружины окно сожмётся. */
+    var collapsing by mutableStateOf(false)
+    /** Послесвечение: короткий ответ ещё светится после конца речи. */
+    var linger by mutableStateOf(false)
+    /** Вторая фаза послесвечения: свечение и текст мягко гаснут перед сворачиванием. */
+    var lingerSoft by mutableStateOf(false)
+    /** Контекст: ночь, видео, учёба. Служба пересчитывает, Compose только читает. */
+    var behavior by mutableStateOf(IslandBehavior())
+    /** Тихий импульс: напоминание или контекстная реплика на несколько секунд. */
+    var nudge by mutableStateOf<AmbientNudge?>(null)
+    /** Тема, с которой открылся чат из импульса. Живёт до закрытия, в историю не пишется. */
+    var chatTopic by mutableStateOf("")
+    /** Черновик мини-чата. В IslandUi, а не в Compose: окно пересоздаётся ради фокуса. */
+    var draft by mutableStateOf("")
+    /** Раскрытие свернулось к пилюле, а жизнь уже вернулась: вырастить остров из пилюли. */
+    var growOnLanding by mutableStateOf(false)
     var status by mutableStateOf(RoseStatus.IDLE)
-    var pillText by mutableStateOf("На связи")
+    var pillText by mutableStateOf("")
     var partial by mutableStateOf("")
     var notice by mutableStateOf("")
     var level by mutableStateOf(0f)
@@ -99,6 +187,9 @@ class IslandUi {
     var inputFocused by mutableStateOf(false)
     var typing by mutableStateOf(false)
     var frame by mutableStateOf(IslandFrame())
+    /** Реальный центр пилюли по X и верх по Y на экране в px; -1 — не измерен. */
+    var anchorX by mutableStateOf(-1)
+    var anchorY by mutableStateOf(-1)
 }
 
 object IslandGeometry {

@@ -59,7 +59,13 @@ class ScreenNarrator(
             val reply = try {
                 client.complete(
                     settings = visionSettings,
-                    history = listOf(ChatMessage(role = "user", content = prompt, imageBase64 = base64)),
+                    history = listOf(
+                        ChatMessage(
+                            role = "user",
+                            content = prompt,
+                            images = listOfNotNull(base64),
+                        ),
+                    ),
                     sessionId = sessionId,
                     capabilities = null,
                 )

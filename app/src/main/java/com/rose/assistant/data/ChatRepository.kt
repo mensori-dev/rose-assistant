@@ -16,6 +16,8 @@ data class ChatRow(
     val payload: String? = null,
     /** Эмодзи-реакция на сообщение, если человек её поставил. */
     val reaction: String? = null,
+    /** Все вложения сообщения: фото и текстовые файлы. */
+    val attachments: List<ChatAttachment> = emptyList(),
 )
 
 /**
@@ -56,6 +58,7 @@ class ChatRepository(context: Context) {
         image: String? = null,
         kind: String? = null,
         payload: String? = null,
+        attachments: List<ChatAttachment> = emptyList(),
     ): ChatRow {
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
@@ -65,6 +68,9 @@ class ChatRepository(context: Context) {
             put("kind", kind)
             put("payload", payload)
             put("created_at", now)
+            if (attachments.isNotEmpty()) {
+                put("attachments", AttachmentCodec.encode(attachments))
+            }
         }
         val id = db.writableDatabase.insert("chat_messages", null, values)
         return ChatRow(
@@ -75,19 +81,34 @@ class ChatRepository(context: Context) {
             image = image,
             kind = kind,
             payload = payload,
+            attachments = attachments,
         )
     }
 
-    private fun Cursor.toRow(): ChatRow = ChatRow(
-        id = getLong(getColumnIndexOrThrow("id")),
-        fromUser = getInt(getColumnIndexOrThrow("from_user")) == 1,
-        text = getString(getColumnIndexOrThrow("text")),
-        createdAt = getLong(getColumnIndexOrThrow("created_at")),
-        image = getString(getColumnIndex("image")),
-        kind = getString(getColumnIndex("kind")),
-        payload = getString(getColumnIndex("payload")),
-        reaction = getString(getColumnIndex("reaction")),
-    )
+    private fun Cursor.toRow(): ChatRow {
+        val image = getString(getColumnIndex("image"))
+        val index = getColumnIndex("attachments")
+        val stored = if (index >= 0) getString(index) else null
+        val decoded = AttachmentCodec.decode(stored)
+        return ChatRow(
+            id = getLong(getColumnIndexOrThrow("id")),
+            fromUser = getInt(getColumnIndexOrThrow("from_user")) == 1,
+            text = getString(getColumnIndexOrThrow("text")),
+            createdAt = getLong(getColumnIndexOrThrow("created_at")),
+            image = image,
+            kind = getString(getColumnIndex("kind")),
+            payload = getString(getColumnIndex("payload")),
+            reaction = getString(getColumnIndex("reaction")),
+            // Старые сообщения писали одно фото в image: показываем его как вложение.
+            attachments = decoded.ifEmpty {
+                if (image.isNullOrBlank()) {
+                    emptyList()
+                } else {
+                    listOf(ChatAttachment(AttachmentKind.IMAGE, image, image))
+                }
+            },
+        )
+    }
 
     fun setReaction(id: Long, reaction: String?) {
         val values = ContentValues().apply {

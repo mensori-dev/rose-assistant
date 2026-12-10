@@ -41,7 +41,7 @@ data class RoseSettings(
     val wakeEnabled: Boolean = false,
     /** Островок с лицом поверх других приложений. */
     val islandEnabled: Boolean = false,
-    val islandStyle: String = ISLAND_LIMIT,
+    val islandStyle: String = ISLAND_ROSE,
     /** 0 маленький, 1 средний, 2 большой. */
     val islandSize: Int = 0,
     val islandOpacity: Float = 0.94f,
@@ -54,11 +54,23 @@ data class RoseSettings(
     val islandTrimX: Int = 0,
     val islandTrimY: Int = 0,
     val islandWidthExtra: Int = 0,
+    /** Ширина капсулы в покое, dp. */
+    val islandPillWidth: Int = 104,
+    /** Скрывать капсулу в полном покое, как на iPhone. */
+    val islandHideAtRest: Boolean = false,
+    /** Siri-свечение по контуру в активности. */
+    val islandGlow: Boolean = true,
     /** Секунды до сворачивания мини-чата, 0 значит никогда. */
     val islandAutoHide: Int = 0,
     val islandShowReply: Boolean = false,
     val islandAnimate: Boolean = true,
     val islandRoam: Boolean = false,
+    /** Контекст: ночь, видео, учёба. Выключить — островок всегда ведёт себя ровно. */
+    val islandAmbient: Boolean = true,
+    /** Тихие импульсы: напоминание за полчаса. Ночью и в видео молчат. */
+    val islandNudges: Boolean = true,
+    /** Тактильный отклик на старт записи и ручное сворачивание. */
+    val islandHaptics: Boolean = true,
     /** Лимит шагов агента, -1 значит без лимита. */
     val agentMaxSteps: Int = 30,
     /** Модель для зрения. Пусто — значит основная. */
@@ -173,6 +185,8 @@ class SettingsStore(private val context: Context) {
         // 0.9: островок по умолчанию компактный и статичный, даже если старые
         // настройки сохранили большой размер или прогулки.
         migrateIslandOnce()
+        migrateIslandStyleOnce()
+        migrateIslandTrimOnce()
         migratePersonalityOnce()
         // MMS убрали из сборки: если он был выбран, тихо переводим на системный.
         val storedMode = prefs.getString(KEY_VOICE_MODE, VOICE_SYSTEM) ?: VOICE_SYSTEM
@@ -207,7 +221,7 @@ class SettingsStore(private val context: Context) {
             readReminders = prefs.getBoolean(KEY_READ_REMINDERS, true),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
             islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
-            islandStyle = prefs.getString(KEY_ISLAND_STYLE, ISLAND_LIMIT) ?: ISLAND_LIMIT,
+            islandStyle = prefs.getString(KEY_ISLAND_STYLE, ISLAND_ROSE) ?: ISLAND_ROSE,
             islandSize = prefs.getInt(KEY_ISLAND_SIZE, 0),
             islandOpacity = prefs.getFloat(KEY_ISLAND_OPACITY, 0.94f),
             islandX = prefs.getFloat(KEY_ISLAND_X, 0.35f),
@@ -216,10 +230,16 @@ class SettingsStore(private val context: Context) {
             islandTrimX = prefs.getInt(KEY_ISLAND_TRIM_X, 0),
             islandTrimY = prefs.getInt(KEY_ISLAND_TRIM_Y, 0),
             islandWidthExtra = prefs.getInt(KEY_ISLAND_WIDTH, 0),
+            islandPillWidth = prefs.getInt(KEY_ISLAND_PILL_WIDTH, 104),
+            islandHideAtRest = prefs.getBoolean(KEY_ISLAND_HIDE_REST, false),
+            islandGlow = prefs.getBoolean(KEY_ISLAND_GLOW, true),
             islandAutoHide = prefs.getInt(KEY_ISLAND_AUTOHIDE, 0),
             islandShowReply = prefs.getBoolean(KEY_ISLAND_REPLY, false),
             islandAnimate = prefs.getBoolean(KEY_ISLAND_ANIMATE, true),
             islandRoam = prefs.getBoolean(KEY_ISLAND_ROAM, false),
+            islandAmbient = prefs.getBoolean(KEY_ISLAND_AMBIENT, true),
+            islandNudges = prefs.getBoolean(KEY_ISLAND_NUDGES, true),
+            islandHaptics = prefs.getBoolean(KEY_ISLAND_HAPTICS, true),
             agentMaxSteps = prefs.getInt(KEY_AGENT_STEPS, 30),
             visionModel = prefs.getString(KEY_VISION_MODEL, "") ?: "",
             narrateSteps = prefs.getBoolean(KEY_NARRATE, true),
@@ -270,6 +290,40 @@ class SettingsStore(private val context: Context) {
     private fun saveAliases(map: Map<String, String>) {
         val raw = map.entries.joinToString("\n") { "${it.key}=${it.value}" }
         prefs.edit().putString(KEY_APP_ALIASES, raw).apply()
+    }
+
+    /**
+     * 09.12, ночь: островок по умолчанию — чистый Rose без жука. У кого в
+     * настройках остался «limit», один раз переводим: усы и полоска жука
+     * вылезали из-под капсулы и торчали на светлых обоях. Кто потом руками
+     * выберет limit, у того выбор останется.
+     */
+    private fun migrateIslandStyleOnce() {
+        if (prefs.getBoolean(KEY_ISLAND_STYLE_MIGRATED, false)) return
+        val stored = prefs.getString(KEY_ISLAND_STYLE, null)
+        prefs.edit()
+            .apply {
+                if (stored == null || stored == ISLAND_LIMIT) {
+                    putString(KEY_ISLAND_STYLE, ISLAND_ROSE)
+                }
+                putBoolean(KEY_ISLAND_STYLE_MIGRATED, true)
+            }
+            .apply()
+    }
+
+    /**
+     * 09.12, ночь: trim один раз обнуляем. Старые значения (12/20dp) человек
+     * накрутил, чтобы вытащить пилюлю из-под обрезки окна. Теперь окно само
+     * встаёт по центру выреза, и тот же trim увёл бы капсулу на 32/53px
+     * вправо-вниз. Дальше trim снова работает как тонкая подстройка.
+     */
+    private fun migrateIslandTrimOnce() {
+        if (prefs.getBoolean(KEY_ISLAND_TRIM_MIGRATED, false)) return
+        prefs.edit()
+            .putInt(KEY_ISLAND_TRIM_X, 0)
+            .putInt(KEY_ISLAND_TRIM_Y, 0)
+            .putBoolean(KEY_ISLAND_TRIM_MIGRATED, true)
+            .apply()
     }
 
     private fun migrateIslandOnce() {
@@ -327,10 +381,16 @@ class SettingsStore(private val context: Context) {
             .putInt(KEY_ISLAND_TRIM_X, settings.islandTrimX)
             .putInt(KEY_ISLAND_TRIM_Y, settings.islandTrimY)
             .putInt(KEY_ISLAND_WIDTH, settings.islandWidthExtra)
+            .putInt(KEY_ISLAND_PILL_WIDTH, settings.islandPillWidth)
+            .putBoolean(KEY_ISLAND_HIDE_REST, settings.islandHideAtRest)
+            .putBoolean(KEY_ISLAND_GLOW, settings.islandGlow)
             .putInt(KEY_ISLAND_AUTOHIDE, settings.islandAutoHide)
             .putBoolean(KEY_ISLAND_REPLY, settings.islandShowReply)
             .putBoolean(KEY_ISLAND_ANIMATE, settings.islandAnimate)
             .putBoolean(KEY_ISLAND_ROAM, settings.islandRoam)
+            .putBoolean(KEY_ISLAND_AMBIENT, settings.islandAmbient)
+            .putBoolean(KEY_ISLAND_NUDGES, settings.islandNudges)
+            .putBoolean(KEY_ISLAND_HAPTICS, settings.islandHaptics)
             .putInt(KEY_AGENT_STEPS, settings.agentMaxSteps)
             .putString(KEY_VISION_MODEL, settings.visionModel)
             .putBoolean(KEY_NARRATE, settings.narrateSteps)
@@ -398,11 +458,19 @@ class SettingsStore(private val context: Context) {
         const val KEY_ISLAND_TRIM_X = "island_trim_x"
         const val KEY_ISLAND_TRIM_Y = "island_trim_y"
         const val KEY_ISLAND_WIDTH = "island_width_extra"
+        const val KEY_ISLAND_PILL_WIDTH = "island_pill_width"
+        const val KEY_ISLAND_HIDE_REST = "island_hide_at_rest"
+        const val KEY_ISLAND_GLOW = "island_glow"
         const val KEY_ISLAND_AUTOHIDE = "island_autohide"
         const val KEY_ISLAND_REPLY = "island_reply"
         const val KEY_ISLAND_ANIMATE = "island_animate"
         const val KEY_ISLAND_ROAM = "island_roam"
+        const val KEY_ISLAND_AMBIENT = "island_ambient"
+        const val KEY_ISLAND_NUDGES = "island_nudges"
+        const val KEY_ISLAND_HAPTICS = "island_haptics"
         const val KEY_ISLAND_MIGRATED = "island_migrated_090"
+        const val KEY_ISLAND_STYLE_MIGRATED = "island_style_migrated_0912"
+        const val KEY_ISLAND_TRIM_MIGRATED = "island_trim_recentered_0913"
         const val KEY_AGENT_STEPS = "agent_max_steps"
         const val KEY_VISION_MODEL = "vision_model"
         const val KEY_NARRATE = "narrate_steps"

@@ -182,16 +182,39 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
         TrimSlider(
             label = "Выше / ниже",
             value = settings.islandTrimY.toFloat(),
-            range = -24f..72f,
+            range = 0f..72f,
             suffix = "dp",
         ) { value -> vm.updateSettings { it.copy(islandTrimY = value.toInt()) } }
 
         TrimSlider(
-            label = "Шире / уже",
-            value = settings.islandWidthExtra.toFloat(),
-            range = -60f..120f,
+            label = "Ширина пилюли",
+            value = settings.islandPillWidth.toFloat(),
+            range = 80f..150f,
             suffix = "dp",
-        ) { value -> vm.updateSettings { it.copy(islandWidthExtra = value.toInt()) } }
+        ) { value -> vm.updateSettings { it.copy(islandPillWidth = value.toInt()) } }
+
+        SwitchLine(
+            label = "Скрывать в покое (как на iPhone)",
+            checked = settings.islandHideAtRest,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandHideAtRest = value) }
+            },
+        )
+        Text(
+            text = "В полном покое капсула ужимается в точку и гаснет. Выезжает " +
+                "на голос, ответ, уведомление и задачу; тап по зоне камеры всё " +
+                "равно раскрывает чат.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+        )
+        SwitchLine(
+            label = "Siri-свечение по контуру",
+            checked = settings.islandGlow,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandGlow = value) }
+            },
+        )
 
         if (!settings.islandCameraHome) {
             Text(
@@ -290,6 +313,27 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 vm.updateSettings { it.copy(islandRoam = value) }
             },
         )
+        SwitchLine(
+            label = "Тихий контекст (ночь, видео, учёба)",
+            checked = settings.islandAmbient,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandAmbient = value) }
+            },
+        )
+        SwitchLine(
+            label = "Тихие импульсы (напоминание за полчаса)",
+            checked = settings.islandNudges,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandNudges = value) }
+            },
+        )
+        SwitchLine(
+            label = "Тактильный отклик",
+            checked = settings.islandHaptics,
+            onChange = { value ->
+                vm.updateSettings { it.copy(islandHaptics = value) }
+            },
+        )
         TextButton(
             onClick = {
                 vm.updateSettings {
@@ -300,6 +344,12 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         islandTrimX = 0,
                         islandTrimY = 0,
                         islandWidthExtra = 0,
+                        islandPillWidth = 104,
+                        islandHideAtRest = false,
+                        islandGlow = true,
+                        islandAmbient = true,
+                        islandNudges = true,
+                        islandHaptics = true,
                     )
                 }
             },

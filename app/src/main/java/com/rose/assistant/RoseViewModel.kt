@@ -2,8 +2,6 @@ package com.rose.assistant
 
 import android.app.Application
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
 import android.util.Base64
@@ -40,18 +38,25 @@ import com.rose.assistant.automation.Scenario
 import com.rose.assistant.automation.ScenarioScheduler
 import com.rose.assistant.automation.ScenarioStore
 import com.rose.assistant.automation.ScenarioRunner
+import com.rose.assistant.data.AttachmentKind
+import com.rose.assistant.data.AttachmentStore
+import com.rose.assistant.data.ChatAttachment
 import com.rose.assistant.data.ChatRepository
 import com.rose.assistant.data.ChatRow
 import com.rose.assistant.data.CommandText
 import com.rose.assistant.data.DEFAULT_PERSONALITY
 import com.rose.assistant.data.DailyGate
 import com.rose.assistant.data.KNOWLEDGE_PATH
+import com.rose.assistant.data.MAX_ATTACHMENTS
 import com.rose.assistant.data.MemoryStore
+import com.rose.assistant.data.PendingAttachment
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.SalesRepository
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
+import com.rose.assistant.data.fitToLimit
+import com.rose.assistant.data.isTextFileName
 import com.rose.assistant.data.memory.Episode
 import com.rose.assistant.data.memory.EpisodeStore
 import com.rose.assistant.data.memory.GreetingBuilder
@@ -100,7 +105,7 @@ data class UiMessage(
     val id: Long,
     val fromUser: Boolean,
     val text: String,
-    /** Абсолютный путь к фото в ленте, если оно есть. */
+    /** Абсолютный путь к первому фото: совместимость со старым островком. */
     val image: String? = null,
     /** "report" рисуется карточкой обхода. */
     val kind: String? = null,
@@ -109,6 +114,8 @@ data class UiMessage(
     val createdAt: Long = 0L,
     /** Эмодзи-реакция, которую поставил человек. */
     val reaction: String? = null,
+    /** Все вложения сообщения: фото и текстовые файлы. */
+    val attachments: List<ChatAttachment> = emptyList(),
 )
 
 class RoseViewModel(app: Application) : AndroidViewModel(app) {
@@ -202,7 +209,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /**
-     * Короткая весть на пару секунд: «Замолчала», «Остановила». Живёт только
+     * Короткая весть на пару секунд: «Тише…», «Остановила». Живёт только
      * в островке и ничего не пишет в переписку, чтобы стоп был тихим.
      */
     var notice by mutableStateOf("")
@@ -249,8 +256,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Весть в островке гаснет сама, её таймер живёт здесь. */
     private var noticeJob: Job? = null
 
-    /** Абсолютный путь к приложенному фото, которое ещё не отправлено. */
-    var pendingImage by mutableStateOf<String?>(null)
+    /** Вложения, выбранные в поле ввода, но ещё не отправленные. */
+    var pendingAttachments by mutableStateOf<List<PendingAttachment>>(emptyList())
         private set
 
     private val speech = SpeechHelper(
@@ -325,7 +332,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     init {
         cleanupRemovedVoice()
         loadHistory()
-        if (settings.scheduleEnabled) refreshSchedule(force = false)
+        // Через launch, а не напрямую: конструктор может собраться внутри
+        // read-only snapshot (первый доступ к rose из snapshotFlow островка),
+        // а refreshSchedule пишет scheduleLoading. Запись оттуда роняет процесс.
+        if (settings.scheduleEnabled) {
+            viewModelScope.launch { refreshSchedule(force = false) }
+        }
         syncMemoryOnStart()
     }
 
@@ -366,6 +378,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     it.payload,
                     it.createdAt,
                     it.reaction,
+                    it.attachments,
                 )
             }
             val digest = digestText
@@ -391,6 +404,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     it.payload,
                     it.createdAt,
                     it.reaction,
+                    it.attachments,
                 )
             }
         }
@@ -1311,7 +1325,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         stopEverything()
         when {
             wasTask -> flashNotice("Остановила")
-            wasSpeaking -> flashNotice("Замолчала")
+            wasSpeaking -> flashNotice("Тише…")
         }
     }
 
@@ -1325,7 +1339,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Новая команда: старая весть «Замолчала» больше не нужна. */
+    /** Новая команда: старая весть «Тише…» больше не нужна. */
     private fun clearNotice() {
         noticeJob?.cancel()
         if (notice.isNotEmpty()) notice = ""
@@ -1348,28 +1362,96 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Приложить фото из галереи или скринов. */
-    fun attachImage(uri: Uri) {
+    /**
+     * Приложить фото из галереи. Больше [MAX_ATTACHMENTS] не берём, а лишние
+     * не читаем вовсе: на Pixel 6a десять полных снимков в RAM — верный OOM.
+     */
+    fun attachImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = fitToLimit(pendingAttachments.size, uris.size)
+        if (room <= 0) {
+            banner = "В одно сообщение помещается не больше $MAX_ATTACHMENTS вложений."
+            return
+        }
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val name = withContext(Dispatchers.IO) { saveChatImage(app, uri) }
-            if (name == null) {
-                banner = "Не получилось прочитать картинку. Попробуй выбрать ещё раз."
-            } else {
-                pendingImage = imagePath(name)
+            val taken = uris.take(room)
+            val saved = withContext(Dispatchers.IO) {
+                taken.mapNotNull { AttachmentStore.saveImage(app, it) }
+            }
+            pendingAttachments = (pendingAttachments + saved).take(MAX_ATTACHMENTS)
+            when {
+                uris.size > room ->
+                    banner = "Взяла $room из ${uris.size}: больше $MAX_ATTACHMENTS не помещается."
+
+                saved.size < taken.size ->
+                    banner = "Не получилось прочитать ${taken.size - saved.size} фото. Попробуй ещё раз."
+
+                else -> Unit
             }
         }
     }
 
-    fun clearImage() {
-        pendingImage = null
+    /** Приложить текстовые файлы и код: PDF и бинарники честно не берём. */
+    fun attachFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = fitToLimit(pendingAttachments.size, uris.size)
+        if (room <= 0) {
+            banner = "В одно сообщение помещается не больше $MAX_ATTACHMENTS вложений."
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val taken = uris.take(room)
+            val result = withContext(Dispatchers.IO) {
+                var skipped = 0
+                val saved = taken.mapNotNull { uri ->
+                    val name = AttachmentStore.displayName(app, uri)
+                    if (name == null || !isTextFileName(name)) {
+                        skipped++
+                        null
+                    } else {
+                        AttachmentStore.saveText(app, uri).also {
+                            if (it == null) skipped++
+                        }
+                    }
+                }
+                saved to skipped
+            }
+            pendingAttachments = (pendingAttachments + result.first).take(MAX_ATTACHMENTS)
+            when {
+                uris.size > room ->
+                    banner = "Взяла $room из ${uris.size}: больше $MAX_ATTACHMENTS не помещается."
+
+                result.second > 0 ->
+                    banner = "Читаю текст и код (.md, .txt, .kt, .json…). " +
+                        "Остальные файлы пока не открываю."
+
+                else -> Unit
+            }
+        }
     }
 
-    /** Отправка текстом из поля ввода. Фото можно приложить и без подписи. */
+    fun removeAttachment(index: Int) {
+        val item = pendingAttachments.getOrNull(index) ?: return
+        pendingAttachments = pendingAttachments.filterIndexed { i, _ -> i != index }
+        viewModelScope.launch(Dispatchers.IO) { File(item.path).delete() }
+    }
+
+    fun clearAttachments() {
+        val items = pendingAttachments
+        pendingAttachments = emptyList()
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            items.forEach { File(it.path).delete() }
+        }
+    }
+
+    /** Отправка текстом из поля ввода. Вложения можно приложить и без подписи. */
     fun onSendText(text: String) {
         val clean = text.trim()
-        val image = pendingImage
-        if (clean.isBlank() && image == null) return
+        val attachments = pendingAttachments
+        if (clean.isBlank() && attachments.isEmpty()) return
         if (clean.isNotBlank()) {
             // По этому логу видно, что именно услышало распознавание: без него
             // «router chat: text=» выглядел как потеря фразы.
@@ -1387,17 +1469,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         status = RoseStatus.THINKING
         Voice.stop()
         partial = ""
-        // Если приложено фото, команды вроде «собери партию» не перехватываем.
-        if (image == null && handleCommand(clean)) return
+        // Если приложены фото или файлы, команды вроде «собери партию» не перехватываем.
+        if (attachments.isEmpty() && handleCommand(clean)) return
         // Живая просьба: «напиши маме, что опаздываю». Роутер решает, действие
         // это или разговор, и при любом сбое возвращает нас в обычный чат.
-        if (image == null && settings.isConfigured && settings.smartCommands &&
+        if (attachments.isEmpty() && settings.isConfigured && settings.smartCommands &&
             IntentRouter.looksLikeAction(clean)
         ) {
             routeIntent(clean)
             return
         }
-        sendToRose(clean, image)
+        sendToRose(clean, attachments)
     }
 
     fun updateDraft(text: String) {
@@ -1407,8 +1489,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     /** Отправка кнопкой: диктовка кладёт текст в поле и больше не улетает сама. */
     fun sendDraft() {
         val text = draft.trim()
-        val image = pendingImage
-        if (text.isBlank() && image == null) return
+        val attachments = pendingAttachments
+        if (text.isBlank() && attachments.isEmpty()) return
         if (isStop(text)) {
             stopEverything()
             answerTo(text, "Стою.")
@@ -3049,7 +3131,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             client.complete(
                 settings = visionSettings,
                 history = listOf(
-                    ChatMessage(role = "user", content = prompt, imageBase64 = base64),
+                    ChatMessage(
+                        role = "user",
+                        content = prompt,
+                        images = listOf(base64),
+                    ),
                 ),
                 sessionId = goSessionId,
             )
@@ -3195,22 +3281,28 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendToRose(text: String, image: String? = null) {
+    private fun sendToRose(text: String, pending: List<PendingAttachment> = emptyList()) {
         if (!settings.isConfigured) {
             banner = "Сначала заполни настройки: адрес API, ключ и модель."
             showSettings = true
             status = RoseStatus.IDLE
             return
         }
-        pendingImage = null
+        pendingAttachments = emptyList()
         clearNotice()
         status = RoseStatus.THINKING
+        val stored = pending.map {
+            ChatAttachment(it.kind, it.name, File(it.path).name)
+        }
+        val imageFile = pending.firstOrNull { it.kind == AttachmentKind.IMAGE }
+            ?.let { File(it.path).name }
         replyJob = viewModelScope.launch {
             val userRow = withContext(Dispatchers.IO) {
                 chat.insert(
                     fromUser = true,
                     text = text,
-                    image = image?.let { File(it).name },
+                    image = imageFile,
+                    attachments = stored,
                 )
             }
             appendMessage(userRow)
@@ -3281,7 +3373,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 val known = memory.facts()
                 val facts = MemoryAgent(client).extract(
                     settings = settings,
-                    conversation = conversation(),
+                    // Памяти хватает текста: десять фото в фоновом разборе не нужны.
+                    conversation = conversation(includeAttachments = false),
                     known = known,
                     sessionId = MEMORY_SESSION,
                 )
@@ -3346,13 +3439,17 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 row.payload,
                 row.createdAt,
                 row.reaction,
+                row.attachments,
             )
         runCatching { RoseWidget.refresh(getApplication()) }
     }
 
-    private fun conversation(): List<ChatMessage> {
+    private fun conversation(includeAttachments: Boolean = true): List<ChatMessage> {
         val recent = messages.takeLast(24)
-        val lastImageId = recent.lastOrNull { it.fromUser && !it.image.isNullOrBlank() }?.id
+        val lastAttachedId = recent
+            .lastOrNull { it.fromUser && it.attachments.isNotEmpty() }
+            ?.id
+        val app = getApplication<Application>()
         val todayStart = LocalDate.now()
             .atStartOfDay(java.time.ZoneId.systemDefault())
             .toInstant()
@@ -3364,67 +3461,52 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 message.createdAt >= yesterdayStart -> "Вчера: ${message.text}"
                 else -> "${MemoryContext.shortDate(message.createdAt)}: ${message.text}"
             }
+            val withAttachments = includeAttachments && message.id == lastAttachedId
+            val images = if (withAttachments) {
+                AttachmentStore.imagePayloads(
+                    message.attachments
+                        .filter { it.kind == AttachmentKind.IMAGE }
+                        .map { AttachmentStore.absolutePath(app, it) },
+                )
+            } else {
+                emptyList()
+            }
+            val files = if (withAttachments) textFilesBlock(message.attachments) else ""
             ChatMessage(
                 role = if (message.fromUser) "user" else "assistant",
-                content = text,
-                imageBase64 = if (message.id == lastImageId) imageBase64(message.image) else null,
+                content = listOf(text, files)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n"),
+                images = images,
             )
         }
     }
 
+    /** Текстовые вложения последнего сообщения: в промпт, с общим лимитом. */
+    private fun textFilesBlock(attachments: List<ChatAttachment>): String {
+        if (attachments.isEmpty()) return ""
+        val app = getApplication<Application>()
+        val parts = ArrayList<String>()
+        var budget = TEXT_TOTAL_LIMIT
+        for (item in attachments) {
+            if (item.kind != AttachmentKind.TEXT || budget <= 0) continue
+            val text = AttachmentStore
+                .readText(AttachmentStore.absolutePath(app, item))
+                ?.trim()
+                .orEmpty()
+            if (text.isEmpty()) continue
+            val piece = "Файл «${item.name}»:\n" + text.take(budget)
+            parts += piece
+            budget -= piece.length
+        }
+        return parts.joinToString("\n\n")
+    }
+
     private fun imagePath(name: String?): String? {
         if (name.isNullOrBlank()) return null
-        val dir = File(getApplication<Application>().filesDir, IMAGE_DIR)
+        val dir = File(getApplication<Application>().filesDir, AttachmentStore.IMAGE_DIR)
         return File(dir, name).absolutePath
     }
-
-    private fun imageBase64(path: String?): String? {
-        if (path.isNullOrBlank()) return null
-        return try {
-            val file = File(path)
-            if (file.exists()) {
-                Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
-            } else {
-                null
-            }
-        } catch (t: Throwable) {
-            CrashLog.write("image", "read failed: $t")
-            null
-        }
-    }
-
-    /** Сжимает выбранную картинку до 1024px и кладёт в filesDir/chat_images. */
-    private fun saveChatImage(context: Application, uri: Uri): String? =
-        try {
-            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            } ?: return null
-            val scale = minOf(1f, 1024f / maxOf(bitmap.width, bitmap.height))
-            val scaled = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    bitmap,
-                    (bitmap.width * scale).toInt().coerceAtLeast(1),
-                    (bitmap.height * scale).toInt().coerceAtLeast(1),
-                    true,
-                )
-            } else {
-                bitmap
-            }
-            val dir = File(context.filesDir, IMAGE_DIR).apply { mkdirs() }
-            val name = "img_${System.currentTimeMillis()}.jpg"
-            try {
-                File(dir, name).outputStream().use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                }
-            } finally {
-                if (scaled !== bitmap) scaled.recycle()
-                bitmap.recycle()
-            }
-            name
-        } catch (t: Throwable) {
-            CrashLog.write("image", "attach failed: $t")
-            null
-        }
 
     override fun onCleared() {
         speech.destroy()
@@ -3439,8 +3521,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         const val MEMORY_SESSION = "ses_rose_memory"
         const val EPISODE_SESSION = "ses_rose_episode"
         val GESTURES = listOf("Слушаю.", "Секунду.", "Сейчас.", "Угу.")
-        const val IMAGE_DIR = "chat_images"
         const val LEGACY_MMS_DIR = "voice-mms"
+
+        /** Общий бюджет символов на все текстовые файлы одного сообщения. */
+        const val TEXT_TOTAL_LIMIT = 96_000
 
         /** «Запомни: тикток это MargyT» / «запомни тикток = MargyT». */
         val ALIAS_ADD = Regex(
