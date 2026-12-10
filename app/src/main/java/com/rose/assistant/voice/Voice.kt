@@ -4,7 +4,6 @@ import android.content.Context
 import com.rose.assistant.CrashLog
 import com.rose.assistant.data.RoseSettings
 import com.rose.assistant.data.VOICE_SYSTEM
-import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,8 +11,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Единая точка озвучки: живой Piper, если выбран и скачан, иначе системный TTS.
- * На время речи детектор слова «Роуз» отпускает микрофон, чтобы не слышать
- * сам себя, и забирает обратно после.
+ * На время речи микрофон у детектора забирает [MicArbiter] и возвращает его
+ * после, чтобы Rose не слышала сама себя.
  */
 object Voice {
 
@@ -22,7 +21,6 @@ object Voice {
 
     @Volatile private var generation = 0
     @Volatile private var onDone: (() -> Unit)? = null
-    @Volatile private var lastContext: Context? = null
 
     fun speak(
         context: Context,
@@ -37,8 +35,7 @@ object Voice {
         }
         val current = ++generation
         onDone = done
-        lastContext = context.applicationContext
-        WakeWordService.pauseMic(context)
+        MicArbiter.acquire(MicArbiter.Owner.TTS)
 
         if (settings.voiceMode != VOICE_SYSTEM &&
             VoiceFiles.installedFor(context, settings.voiceMode) &&
@@ -56,7 +53,7 @@ object Voice {
                     voice = voice,
                 ) {
                     if (current == generation) {
-                        WakeWordService.resumeMic(appContext)
+                        MicArbiter.release(MicArbiter.Owner.TTS)
                         onDone?.invoke()
                     }
                 }
@@ -83,7 +80,7 @@ object Voice {
         val speaker = system ?: Speaker(appContext).also { system = it }
         speaker.onDone = {
             if (current == generation) {
-                WakeWordService.resumeMic(appContext)
+                MicArbiter.release(MicArbiter.Owner.TTS)
                 onDone?.invoke()
             }
         }
@@ -98,7 +95,7 @@ object Voice {
         onDone = null
         system?.stop()
         PiperEngine.stop()
-        lastContext?.let { WakeWordService.resumeMic(it) }
+        MicArbiter.release(MicArbiter.Owner.TTS)
     }
 
     /**

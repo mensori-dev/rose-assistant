@@ -22,7 +22,7 @@ import com.rose.assistant.inbox.RoseNotificationListener
 import com.rose.assistant.ui.IslandService
 import com.rose.assistant.ui.RoseApp
 import com.rose.assistant.ui.theme.RoseTheme
-import com.rose.assistant.wake.WakeWordService
+import com.rose.assistant.wake.WakeBootstrap
 
 class MainActivity : ComponentActivity() {
 
@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         ReminderScheduler.ensureScheduled(this)
         DigestScheduler.ensureScheduled(this)
         FollowUpScheduler.ensureScheduled(this)
-        WakeWordService.startIfEnabled(this)
+        WakeBootstrap.onActivityVisible(this)
         // После обновления APK слушатель уведомлений иногда не поднимается сам.
         try {
             NotificationListenerService.requestRebind(
@@ -66,6 +66,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         IslandService.startIfEnabled(this)
+        // Открытое приложение это гарантированный момент для микрофона:
+        // если слух срезался после перезагрузки, здесь он поднимется.
+        WakeBootstrap.onActivityVisible(this)
     }
 
     override fun onNewIntent(intent: Intent) {

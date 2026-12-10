@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.voice.VoiceFiles
+import com.rose.assistant.wake.WakeWordService
 
 @Composable
 fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
@@ -80,6 +81,31 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+
+        // Честный статус: человек должен видеть, слушает Rose или нет, а не
+        // догадываться по тишине. После перезагрузки Android иногда не даёт
+        // микрофон до первого открытия приложения, и об этом сказано прямо.
+        if (settings.wakeEnabled && kwsReady) {
+            val listening = WakeWordService.isRunning()
+            Text(
+                text = if (listening) {
+                    "Слушаю прямо сейчас."
+                } else {
+                    "Слух сейчас выключен" +
+                        WakeWordService.blockedReason().takeIf { it.isNotBlank() }
+                            ?.let { ": $it" }
+                            .orEmpty() +
+                        ". Открой Rose, и я снова начну слушать."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (listening) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
         }
         Text(

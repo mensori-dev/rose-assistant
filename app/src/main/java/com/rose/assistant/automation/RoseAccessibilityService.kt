@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import com.rose.assistant.CrashLog
+import com.rose.assistant.wake.WakeBootstrap
 
 /**
  * Служба доступности: это и есть глаза и руки Rose. Система держит её живой,
@@ -22,6 +23,9 @@ class RoseAccessibilityService : AccessibilityService() {
             super.onServiceConnected()
             RoseEyes.attach(this)
             CrashLog.write("eyes", "служба доступности подключена")
+            // Служба доступности поднимается после загрузки сама: ещё одна
+            // ступень, чтобы вернуть слух без открытия Rose.
+            WakeBootstrap.onAccessibilityConnected(this)
         } catch (t: Throwable) {
             CrashLog.write("eyes", "onServiceConnected упал: $t")
         }

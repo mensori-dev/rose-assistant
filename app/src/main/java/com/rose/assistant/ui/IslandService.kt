@@ -4,8 +4,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -57,6 +59,7 @@ import com.rose.assistant.ui.island.PillBox
 import com.rose.assistant.ui.island.WindowGeom
 import com.rose.assistant.ui.theme.RoseTheme
 import com.rose.assistant.voice.Voice
+import com.rose.assistant.wake.WakeBootstrap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,6 +125,21 @@ class IslandService : Service() {
     private val rose: RoseViewModel
         get() = (application as RoseApplication).rose
 
+    /**
+     * Экран включили или разблокировали: удобный момент вернуть слух, если
+     * после перезагрузки система его срезала. Регистрируется вручную, потому
+     * что ACTION_SCREEN_ON нельзя объявить в манифесте.
+     */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT,
+                -> WakeBootstrap.onScreenOn(this@IslandService)
+            }
+        }
+    }
+
     private val actions = IslandActions(
         onOpen = { openChat() },
         onClose = { closeChat() },
@@ -147,6 +165,18 @@ class IslandService : Service() {
         ui.behavior = behavior.refresh()
         // Голос грузим заранее: первый ответ не должен ждать диск.
         runCatching { Voice.preload(this, settings) }
+        // Слух после перезагрузки возвращаем на включении и разблокировке экрана.
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -265,6 +295,11 @@ class IslandService : Service() {
                     "island",
                     "window laid x=${view.x} y=${view.y} w=${view.width} h=${view.height}",
                 )
+                // Видимое окно это новая ступень для запуска слуха. Первый
+                // кадр система может ещё не считать видимым, поэтому пробуем
+                // сразу и ещё раз через секунду.
+                WakeBootstrap.onIslandVisible(this)
+                view.postDelayed({ WakeBootstrap.onIslandVisible(this) }, 1_200L)
             }
             captureAnchor(view)
         } catch (t: Throwable) {
@@ -1095,6 +1130,7 @@ class IslandService : Service() {
     override fun onDestroy() {
         running = false
         inForeground = false
+        runCatching { unregisterReceiver(screenReceiver) }
         observer?.cancel()
         roamJob?.cancel()
         hideJob?.cancel()

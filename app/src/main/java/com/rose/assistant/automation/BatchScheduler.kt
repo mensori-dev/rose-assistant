@@ -7,8 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
-import com.rose.assistant.ui.IslandService
-import com.rose.assistant.wake.WakeWordService
+import com.rose.assistant.wake.WakeBootstrap
 import java.util.Calendar
 
 object BatchScheduler {
@@ -76,8 +75,7 @@ class BootReceiver : BroadcastReceiver() {
                 ReminderScheduler.ensureScheduled(context)
                 DigestScheduler.ensureScheduled(context)
                 FollowUpScheduler.ensureScheduled(context)
-                WakeWordService.startIfEnabled(context)
-                IslandService.startIfEnabled(context)
+                WakeBootstrap.afterBoot(context)
             }
         }
     }

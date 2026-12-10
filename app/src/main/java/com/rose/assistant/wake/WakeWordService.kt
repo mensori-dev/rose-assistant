@@ -26,12 +26,14 @@ import com.rose.assistant.MainActivity
 import com.rose.assistant.R
 import com.rose.assistant.data.SettingsStore
 import com.rose.assistant.ui.IslandService
+import com.rose.assistant.voice.MicArbiter
 import com.rose.assistant.voice.VoiceFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -39,44 +41,60 @@ import java.io.File
  * Слушает слово «Роуз» в фоне и открывает чат, чтобы можно было сразу говорить.
  * Детектор работает на телефоне, аудио никуда не уходит.
  *
- * Микрофон отпускается (pauseMic), пока человек говорит в чате или Rose
- * озвучивает ответ: Android отдаёт звук только одному захватчику, иначе
- * распознаватель получает тишину. После разговора микрофон возвращается.
+ * Микрофоном владеет [MicArbiter]: человека слушает диктовка, Rose говорит,
+ * детектор ждёт. После речи Rose микрофон возвращается детектору с короткой
+ * паузой, чтобы он не услышал хвост собственного голоса.
  */
 class WakeWordService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @Volatile private var paused = false
+    /** Служба жива и хочет слушать; пауза микрофона это не отменяет. */
+    @Volatile private var listeningWanted = false
     @Volatile private var running = false
     @Volatile private var lastTriggerAt = 0L
     @Volatile private var inForeground = false
+    /** Тихая попытка: ретраи после загрузки не будят человека уведомлением. */
+    @Volatile private var quietFailure = false
 
     @Volatile private var record: AudioRecord? = null
     private var spotter: KeywordSpotter? = null
     @Volatile private var worker: Job? = null
+    @Volatile private var resumeJob: Job? = null
+
+    /**
+     * Единственный слушатель арбитра: микрофон либо наш, либо чужой.
+     * Никаких интентов pause/resume между службами больше нет.
+     */
+    private val micListener: (MicArbiter.Owner) -> Unit = { owner ->
+        when (owner) {
+            MicArbiter.Owner.WAKE -> if (listeningWanted) startLoop()
+            MicArbiter.Owner.NONE -> scheduleResume()
+            else -> pauseLoop()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         alive = true
+        MicArbiter.addListener(micListener)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Если foreground не поднялся (Android не даёт микрофон из фона после
         // перезагрузки), дальше не идём: без foreground цикл микрофона нельзя.
+        quietFailure = intent?.getBooleanExtra(EXTRA_QUIET, false) == true
         if (!startForegroundCompat()) return START_NOT_STICKY
-        when (intent?.action) {
-            ACTION_PAUSE -> pauseLoop()
-            ACTION_RESUME -> resumeLoop()
-            else -> {
-                // Обычный запуск (после загрузки, обновления или открытия приложения)
-                // всегда возвращает микрофон детектору.
-                paused = false
-                startLoop()
-            }
+        listeningWanted = true
+        when (MicArbiter.owner) {
+            MicArbiter.Owner.NONE -> MicArbiter.acquire(MicArbiter.Owner.WAKE)
+            MicArbiter.Owner.WAKE -> startLoop()
+            // Человек как раз говорит или Rose озвучивает ответ: не отбираем.
+            else -> CrashLog.write("wake", "mic busy: ${MicArbiter.owner}")
         }
         return START_STICKY
     }
+
 
     private fun startForegroundCompat(): Boolean {
         if (inForeground) return true
@@ -108,50 +126,55 @@ class WakeWordService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
             inForeground = true
+            // Слух поднялся: снимаем старое «не слышу», если оно висело.
+            NotificationManagerCompat.from(this).cancel(ALERT_ID)
             true
         } catch (e: Throwable) {
+            lastBlockedReason = e.javaClass.simpleName
             CrashLog.write("wake", "foreground failed: $e")
             // Android 15/16 запрещает микрофон-сервис из фона. Честно говорим
             // человеку, что делать, вместо молчаливой глухоты после перезагрузки.
-            postNoMicNotification(this)
+            // На тихих ретраях молчим: следующая ступень может сработать через
+            // пару секунд, и пугать человека раньше времени незачем.
+            if (!quietFailure) postNoMicNotification(this)
             stopSelf()
             false
         }
     }
 
     private fun pauseLoop() {
-        paused = true
         running = false
         try {
             record?.stop()
         } catch (_: Throwable) {
         }
-        CrashLog.write("wake", "mic paused")
+        CrashLog.write("wake", "mic paused (${MicArbiter.owner.name})")
     }
 
-    private fun resumeLoop() {
-        paused = false
-        val current = worker
-        if (current?.isActive == true) {
-            if (running) {
-                // Цикл уже слушает: микрофон и так включён, второй не нужен.
-                CrashLog.write("wake", "mic resume")
-                return
+    /**
+     * Микрофон освободился: возвращаем детектору после короткой паузы, чтобы
+     * не поймать хвост речи Rose. Если за это время микрофон снова заняли,
+     * ничего не отбираем.
+     */
+    private fun scheduleResume() {
+        if (!listeningWanted) return
+        resumeJob?.cancel()
+        resumeJob = scope.launch {
+            delay(MicArbiter.AFTER_SPEECH_MS)
+            if (!listeningWanted) return@launch
+            when (MicArbiter.owner) {
+                MicArbiter.Owner.NONE -> MicArbiter.acquire(MicArbiter.Owner.WAKE)
+                MicArbiter.Owner.WAKE -> startLoop()
+                else -> Unit
             }
-            // Прошлый цикл ещё отпускает микрофон. Дождаться и поднять новый.
-            scope.launch {
-                current.join()
-                if (!paused) startLoop()
-            }
-        } else {
-            startLoop()
         }
-        CrashLog.write("wake", "mic resume")
     }
 
     @Synchronized
     private fun startLoop() {
         if (worker?.isActive == true) return
+        if (!listeningWanted) return
+        if (MicArbiter.owner != MicArbiter.Owner.WAKE) return
         if (!VoiceFiles.kwsInstalled(this)) {
             stopSelf()
             return
@@ -190,7 +213,7 @@ class WakeWordService : Service() {
             val stream = spotter.createStream("")
             val buffer = ShortArray(1600)
             try {
-                while (running && !paused) {
+                while (running) {
                     val count = rec.read(buffer, 0, buffer.size)
                     if (count <= 0) continue
                     val samples = FloatArray(count) { buffer[it] / 32768f }
@@ -308,8 +331,13 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         alive = false
         inForeground = false
-        paused = true
+        listeningWanted = false
         running = false
+        resumeJob?.cancel()
+        MicArbiter.removeListener(micListener)
+        // Служба уходит: микрофон освобождаем, иначе диктовка останется
+        // без звука до перезапуска процесса.
+        MicArbiter.release(MicArbiter.Owner.WAKE)
         try {
             record?.stop()
         } catch (_: Throwable) {
@@ -331,16 +359,28 @@ class WakeWordService : Service() {
         private const val ALERT_CHANNEL = "rose_wake_alert"
         private const val NOTIFICATION_ID = 7311
         private const val ALERT_ID = 7312
-        private const val ACTION_PAUSE = "com.rose.assistant.wake.action.PAUSE"
-        private const val ACTION_RESUME = "com.rose.assistant.wake.action.RESUME"
+        private const val EXTRA_QUIET = "quiet"
+        /** Не чаще одного напоминания в десять минут: ретраи не спамят. */
+        private const val ALERT_PAUSE_MS = 10 * 60_000L
 
         @Volatile private var alive = false
+        @Volatile private var lastAlertAt = 0L
+        @Volatile private var lastBlockedReason = ""
+
+        /** Слух реально работает, а не просто «службу попросили стартовать». */
+        fun isRunning(): Boolean = alive
+
+        /** Почему слух не поднялся: для настроек и честного уведомления. */
+        fun blockedReason(): String = lastBlockedReason
 
         /**
          * Android 15/16 не даёт поднять микрофон-сервис из фона (например, после
          * перезагрузки). Сообщаем человеку, что делать, вместо тихой глухоты.
          */
         private fun postNoMicNotification(context: Context) {
+            val now = System.currentTimeMillis()
+            if (now - lastAlertAt < ALERT_PAUSE_MS) return
+            lastAlertAt = now
             try {
                 val manager = context.getSystemService(NotificationManager::class.java)
                 if (manager != null && manager.getNotificationChannel(ALERT_CHANNEL) == null) {
@@ -348,21 +388,24 @@ class WakeWordService : Service() {
                         NotificationChannel(
                             ALERT_CHANNEL,
                             "Роуз не слышит",
-                            NotificationManager.IMPORTANCE_LOW,
+                            NotificationManager.IMPORTANCE_DEFAULT,
                         ),
                     )
                 }
                 val open = PendingIntent.getActivity(
                     context,
                     1,
-                    Intent(context, MainActivity::class.java),
+                    Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 val notification = NotificationCompat.Builder(context, ALERT_CHANNEL)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle("Роуз не слышит")
-                    .setContentText("Android не дал микрофон в фоне. Открой приложение, чтобы включить слух.")
+                    .setContentText("Android не дал микрофон в фоне. Нажми, чтобы включить слух.")
                     .setContentIntent(open)
+                    .addAction(R.drawable.ic_notification, "Включить слух", open)
                     .setAutoCancel(true)
                     .setSilent(true)
                     .build()
@@ -372,48 +415,48 @@ class WakeWordService : Service() {
             }
         }
 
-        fun start(context: Context) {
-            if (!VoiceFiles.kwsInstalled(context)) return
-            try {
+        /**
+         * Запуск с причиной: по логу видно, какая ступень сработала после
+         * перезагрузки. Возвращает true, если службу удалось попросить стартовать;
+         * отказ системы при самом foreground всплывёт в [blockedReason].
+         */
+        fun start(context: Context, reason: String = "activity", quiet: Boolean = false): Boolean {
+            if (!VoiceFiles.kwsInstalled(context)) {
+                lastBlockedReason = "нет модели слова"
+                return false
+            }
+            if (alive) {
+                CrashLog.write("wake", "start skipped ($reason): уже слушаю")
+                return true
+            }
+            return try {
+                CrashLog.write("wake", "start ($reason${if (quiet) ", тихо" else ""})")
                 ContextCompat.startForegroundService(
                     context,
-                    Intent(context, WakeWordService::class.java),
+                    Intent(context, WakeWordService::class.java)
+                        .putExtra(EXTRA_QUIET, quiet),
                 )
+                true
             } catch (e: Throwable) {
-                CrashLog.write("wake", "start failed: $e")
-                postNoMicNotification(context)
+                lastBlockedReason = e.javaClass.simpleName
+                CrashLog.write("wake", "start failed ($reason): $e")
+                if (!quiet) postNoMicNotification(context)
+                false
             }
+        }
+
+        /** Честный финал лестницы: все попытки провалились, зовём человека. */
+        fun notifyBlocked(context: Context) {
+            if (alive) return
+            postNoMicNotification(context)
         }
 
         fun stop(context: Context) {
             context.stopService(Intent(context, WakeWordService::class.java))
         }
 
-        /** Отпустить микрофон: человек говорит в чате или Rose озвучивает ответ. */
-        fun pauseMic(context: Context) {
-            if (!alive) return
-            try {
-                context.startService(
-                    Intent(context, WakeWordService::class.java).setAction(ACTION_PAUSE),
-                )
-            } catch (_: Throwable) {
-                // Из фона система может не дать доставить команду, это не критично.
-            }
-        }
-
-        /** Вернуть микрофон детектору после разговора. */
-        fun resumeMic(context: Context) {
-            if (!alive) return
-            try {
-                context.startService(
-                    Intent(context, WakeWordService::class.java).setAction(ACTION_RESUME),
-                )
-            } catch (_: Throwable) {
-            }
-        }
-
-        fun startIfEnabled(context: Context) {
-            if (SettingsStore(context).load().wakeEnabled) start(context)
+        fun startIfEnabled(context: Context, reason: String = "activity") {
+            if (SettingsStore(context).load().wakeEnabled) start(context, reason)
         }
     }
 }

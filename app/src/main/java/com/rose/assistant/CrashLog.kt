@@ -34,7 +34,14 @@ object CrashLog {
     }
 
     fun write(tag: String, message: String) {
-        Log.d("RoseLog", "$tag $message")
+        // В юнит-тестах android.util.Log недоступен: журнал не должен из-за
+        // этого ронять логику, которую проверяют тесты.
+        try {
+            Log.d("RoseLog", "$tag $message")
+        } catch (_: Throwable) {
+            // В юнит-тестах android.util.Log недоступен: журнал не должен
+            // из-за этого ронять логику, которую проверяют тесты.
+        }
         val context = app ?: return
         try {
             val file = file(context)

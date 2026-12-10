@@ -88,6 +88,7 @@ import com.rose.assistant.voice.PiperVoice
 import com.rose.assistant.voice.SpeechHelper
 import com.rose.assistant.voice.Voice
 import com.rose.assistant.voice.VoiceFiles
+import com.rose.assistant.voice.MicArbiter
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -333,7 +334,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun finishDictation() {
         directDictation = false
         sendAfterStop = false
-        WakeWordService.resumeMic(getApplication())
+        MicArbiter.release(MicArbiter.Owner.ASR)
         partial = ""
         level = 0f
         if (status == RoseStatus.LISTENING) status = RoseStatus.IDLE
@@ -342,7 +343,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun dictationError(message: String) {
         directDictation = false
         sendAfterStop = false
-        WakeWordService.resumeMic(getApplication())
+        MicArbiter.release(MicArbiter.Owner.ASR)
         banner = message
         partial = ""
         level = 0f
@@ -1562,7 +1563,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         clearNotice()
         partial = ""
         level = 0f
-        WakeWordService.pauseMic(getApplication())
+        MicArbiter.acquire(MicArbiter.Owner.ASR)
         status = RoseStatus.LISTENING
         offlineActive = settings.offlineAsr && VoiceFiles.asrInstalled(getApplication())
         if (offlineActive) offline().start() else speech.start()

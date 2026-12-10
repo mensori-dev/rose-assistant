@@ -54,6 +54,7 @@ class OfflineSpeech(
         running = true
         stopped = false
         discarded = false
+        MicArbiter.acquire(MicArbiter.Owner.ASR)
         Thread({ loop() }, "rose-asr").start()
     }
 
@@ -192,6 +193,7 @@ class OfflineSpeech(
         } finally {
             record = null
             running = false
+            MicArbiter.release(MicArbiter.Owner.ASR)
             try {
                 rec?.stop()
             } catch (_: Throwable) {
