@@ -39,6 +39,8 @@ data class RoseSettings(
     /** Проговаривать напоминания голосом в момент срабатывания. */
     val readReminders: Boolean = true,
     val wakeEnabled: Boolean = false,
+    /** Дублировать заметки черновиком в Google Keep. */
+    val keepNotes: Boolean = false,
     /** Островок с лицом поверх других приложений. */
     val islandEnabled: Boolean = false,
     val islandStyle: String = ISLAND_ROSE,
@@ -244,6 +246,7 @@ class SettingsStore(private val context: Context) {
             followUpAuto = prefs.getBoolean(KEY_FOLLOW_UP_AUTO, true),
             readReminders = prefs.getBoolean(KEY_READ_REMINDERS, true),
             wakeEnabled = prefs.getBoolean(KEY_WAKE, false),
+            keepNotes = prefs.getBoolean(KEY_KEEP_NOTES, false),
             islandEnabled = prefs.getBoolean(KEY_ISLAND, false),
             islandStyle = prefs.getString(KEY_ISLAND_STYLE, ISLAND_ROSE) ?: ISLAND_ROSE,
             islandSize = prefs.getInt(KEY_ISLAND_SIZE, 0),
@@ -395,6 +398,7 @@ class SettingsStore(private val context: Context) {
             .putBoolean(KEY_FOLLOW_UP_AUTO, settings.followUpAuto)
             .putBoolean(KEY_READ_REMINDERS, settings.readReminders)
             .putBoolean(KEY_WAKE, settings.wakeEnabled)
+            .putBoolean(KEY_KEEP_NOTES, settings.keepNotes)
             .putBoolean(KEY_ISLAND, settings.islandEnabled)
             .putString(KEY_ISLAND_STYLE, settings.islandStyle)
             .putInt(KEY_ISLAND_SIZE, settings.islandSize)
@@ -472,6 +476,7 @@ class SettingsStore(private val context: Context) {
         const val KEY_FOLLOW_UP_AUTO = "follow_up_auto"
         const val KEY_READ_REMINDERS = "read_reminders"
         const val KEY_WAKE = "wake_enabled"
+        const val KEY_KEEP_NOTES = "keep_notes"
         const val KEY_ISLAND = "island_enabled"
         const val KEY_ISLAND_STYLE = "island_style"
         const val KEY_ISLAND_SIZE = "island_size"

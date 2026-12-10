@@ -71,6 +71,7 @@ import com.rose.assistant.data.reminders.ClockTime
 import com.rose.assistant.data.reminders.Reminder
 import com.rose.assistant.data.reminders.ReminderStore
 import com.rose.assistant.data.reminders.TimeParser
+import com.rose.assistant.data.notes.KeepDraft
 import com.rose.assistant.data.notes.Note
 import com.rose.assistant.data.notes.NoteCommand
 import com.rose.assistant.data.notes.NoteCommands
@@ -1096,6 +1097,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         if (clean.isBlank()) return
         NoteStore(getApplication()).insert(clean)
         noteRevision++
+        if (settings.keepNotes) KeepDraft.open(getApplication(), clean)
     }
 
     fun toggleNote(note: Note) {
@@ -1233,6 +1235,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             IslandService.stop(app)
         }
+    }
+
+    fun setKeepNotes(enabled: Boolean) {
+        settings = settings.copy(keepNotes = enabled)
+        store.save(settings)
     }
 
     fun setWakeEnabled(enabled: Boolean) {
@@ -1876,6 +1883,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 is NoteCommand.Add -> {
                     noteStore.insert(command.text)
                     noteRevision++
+                    // Галочка «дублировать в Keep»: черновик с готовым текстом.
+                    if (settings.keepNotes) {
+                        KeepDraft.open(getApplication(), command.text)
+                    }
                     act(
                         fact = "заметка создана: ${command.text}",
                         fallback = "Записала: ${command.text}.",
