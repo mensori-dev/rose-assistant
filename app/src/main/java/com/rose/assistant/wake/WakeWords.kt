@@ -27,10 +27,7 @@ object WakeWords {
     private val bases = listOf("роза", "роуз")
 
     fun matches(raw: String): Boolean {
-        val words = raw.lowercase()
-            .replace('ё', 'е')
-            .split(Regex("[^а-я]+"))
-            .filter { it.isNotBlank() }
+        val words = words(raw)
         if (words.isEmpty()) return false
         if (words.any { it in exact }) return true
         // Модель может услышать «роса» или «розу» с одной ошибкой. Слишком
@@ -42,6 +39,20 @@ object WakeWords {
                 bases.any { distance(word, it) <= 1 }
         }
     }
+
+    /**
+     * В реплике только имя, без просьбы. Такой хвост после пробуждения
+     * («Роза» ещё раз) не должен уходить в чат как сообщение.
+     */
+    fun isOnlyName(raw: String): Boolean {
+        val words = words(raw)
+        return words.size == 1 && matches(raw)
+    }
+
+    private fun words(raw: String): List<String> = raw.lowercase()
+        .replace('ё', 'е')
+        .split(Regex("[^а-я]+"))
+        .filter { it.isNotBlank() }
 
     /** Расстояние Левенштейна: им меряем «почти совпало». */
     internal fun distance(a: String, b: String): Int {

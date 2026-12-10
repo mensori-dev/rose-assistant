@@ -90,6 +90,7 @@ import com.rose.assistant.voice.Voice
 import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.voice.MicArbiter
 import com.rose.assistant.wake.WakeWordService
+import com.rose.assistant.wake.WakeWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -311,6 +312,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun appendDictation(text: String, confidence: Float = 1f) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        // Хвост от «Розы» или случайный слог не должен становиться командой.
+        // Короткие «да», «нет», «ок» — это ответы, их не трогаем.
+        if (clean.length < 3 && clean.lowercase() !in SHORT_VOICE_OK) {
+            CrashLog.write("asr", "обрывок отброшен: «$clean»")
+            partial = ""
+            return
+        }
+        // Человек ещё раз позвал по имени, а не сказал просьбу.
+        if (WakeWords.isOnlyName(clean)) {
+            CrashLog.write("asr", "имя без просьбы отброшено: «$clean»")
+            partial = ""
+            return
+        }
         if (confidence < voiceSoftMin) {
             voiceUnclear = true
             CrashLog.write("asr", "неуверенно q=$confidence: ${clean.take(120)}")
@@ -1664,7 +1678,11 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
      * Приведение живой речи к команде: срезаем «Роуз», «Роза», «эй» и
      * «пожалуйста», чтобы варианты распознавания не ломали сравнение.
      */
-    private fun normalizeCommand(raw: String): String = CommandText.normalize(raw)
+    private fun normalizeCommand(raw: String): String =
+        // «Роза, открой ютуб»: имя в начале не мешает понять просьбу.
+        CommandText.normalize(raw)
+            .replaceFirst(Regex("^(роза|роуз|роз)[, ]+"), "")
+            .trim()
 
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
     private fun handleCommand(raw: String): Boolean {
@@ -2462,7 +2480,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Приложение назвали одним словом, без «открой». */
     private fun isBareApp(body: String): Boolean {
-        if (body.length < 2 || body.split(' ').size > 4) return false
+        // «ро» из хвоста «Розы» не должно открывать «Роблокс». Команда без
+        // глагола принимается только от четырёх букв: «ютуб», «телеграм».
+        if (body.length < 4 || body.split(' ').size > 4) return false
         if (store.aliasFor(body) != null) return true
         return InstalledApps.strongMatch(getApplication(), body) != null
     }
@@ -3703,6 +3723,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** Короткие ответы, которые можно отправлять голосом. */
+        val SHORT_VOICE_OK = setOf("да", "нет", "ок", "угу", "неа")
         const val MEMORY_PREFS = "rose_memory_auto"
         const val KEY_MEMORY_COUNT = "user_count"
         const val MEMORY_EVERY = 8

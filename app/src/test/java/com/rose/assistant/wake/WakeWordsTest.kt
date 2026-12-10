@@ -38,6 +38,14 @@ class WakeWordsTest {
     }
 
     @Test
+    fun `имя без просьбы отличается от фразы с просьбой`() {
+        assertTrue(WakeWords.isOnlyName("Роза"))
+        assertTrue(WakeWords.isOnlyName("роза!"))
+        assertFalse(WakeWords.isOnlyName("Роза, поставь таймер"))
+        assertFalse(WakeWords.isOnlyName("коза"))
+    }
+
+    @Test
     fun `расстояние считается по буквам`() {
         assertTrue(WakeWords.distance("роза", "роса") == 1)
         assertTrue(WakeWords.distance("роза", "роза") == 0)

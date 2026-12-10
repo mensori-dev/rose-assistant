@@ -613,15 +613,19 @@ object InstalledApps {
         var best = 0
         for (needle in ns) {
             if (needle.length < 2) continue
+            // Совпадение по началу слова опасно для огрызков: «ро» открывало
+            // «Роблокс» (ярлык «Роблокс» начинается с «ро»). Короткие запросы
+            // сравниваем только целиком.
+            val loose = needle.length >= 3
             val value = when {
                 label == needle -> 100
                 labelTr == needle -> 90
-                label.startsWith(needle) -> 85
-                labelTr.startsWith(needle) -> 75
-                label.contains(needle) -> 65
-                labelTr.contains(needle) -> 55
+                loose && label.startsWith(needle) -> 85
+                loose && labelTr.startsWith(needle) -> 75
+                loose && label.contains(needle) -> 65
+                loose && labelTr.contains(needle) -> 55
                 pkg == needle -> 50
-                pkg.contains(needle) -> 45
+                loose && pkg.contains(needle) -> 45
                 needle.length >= 4 && near(label, needle) -> 35
                 else -> 0
             }
