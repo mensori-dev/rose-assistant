@@ -53,6 +53,49 @@ object MemoryContext {
         return "Открытые заметки:\n" + items.take(4).joinToString("\n") { "- ${it.text}" }
     }
 
+    /** Приложения, по которым видно, что человек в дороге. */
+    private val TRAVEL = listOf(
+        "apps.maps", "google.android.apps.maps", "yandex.maps", "yandex.navi",
+        "2gis", "degrees.navi", "yandex.taxi", "yandex.go", "taxi", "transit",
+        "citymapper", "waze",
+    )
+
+    /** Игры: там длинные ответы только мешают. */
+    private val GAMES = listOf(
+        "game", "com.mojang", "com.roblox", "com.mihoyo", "com.supercell",
+        "com.epicgames", "com.tencent", "com.garena", "freefire", "com.activision",
+        "com.ea.", "com.innersloth", "com.riotgames",
+    )
+
+    /**
+     * Обстановка одним абзацем: время суток, дорога или игра, короткие реплики.
+     * Нужна, чтобы Rose подстраивала градус и длину, а не читала лекции в дороге.
+     */
+    fun situation(now: Long, packageName: String?, recentUserChars: List<Int>): String {
+        val moment = Instant.ofEpochMilli(now).atZone(zone)
+        val hour = moment.hour
+        val parts = ArrayList<String>()
+        parts += when (hour) {
+            in 0..4 -> "глубокая ночь"
+            in 5..11 -> "утро"
+            in 12..17 -> "день"
+            else -> "вечер"
+        }
+        val pack = packageName?.lowercase(Locale.ROOT)
+        if (pack != null && TRAVEL.any { pack.contains(it) }) {
+            parts += "человек, похоже, в дороге, отвечай совсем коротко"
+        } else if (pack != null && GAMES.any { pack.contains(it) }) {
+            parts += "человек в игре, не отвлекай простынями"
+        }
+        if (recentUserChars.size >= 2 && recentUserChars.all { it in 1..20 }) {
+            parts += "последние реплики совсем короткие, возможно он занят или вымотан"
+        }
+        if (hour >= 23 || hour <= 4) {
+            parts += "ночью не читай нотаций про сон"
+        }
+        return "Обстановка: " + parts.joinToString(", ") + "."
+    }
+
     fun gapDays(now: Long, lastUserAt: Long?): Long? {
         if (lastUserAt == null || lastUserAt <= 0) return null
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()

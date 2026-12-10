@@ -108,7 +108,7 @@ fun NotesScreen(vm: RoseViewModel, onBack: () -> Unit) {
             if (notes.isEmpty()) {
                 item {
                     Text(
-                        text = "Пока пусто. Скажи «запиши: позвонить сантехнику» или добавь поле выше.",
+                        text = "Пока пусто. Можно добавить заметку здесь или просто сказать вслух.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     )

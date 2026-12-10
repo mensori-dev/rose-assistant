@@ -24,9 +24,9 @@ fun RemindersScreen(vm: RoseViewModel, onBack: () -> Unit) {
         SectionTitle("Напоминания")
 
         Text(
-            text = "Скажи «напомни в 18:30 купить хлеб», «напомни через час …», " +
-                "«каждый день в 8:00 …», «разбуди в 7:00» или «таймер на 10 минут». " +
-                "Напоминание придёт уведомлением и голосом, даже когда Rose закрыта.",
+            text = "Напоминания, будильники и таймеры ставятся обычной фразой, без " +
+                "заученных команд. Напоминание придёт уведомлением и голосом, даже " +
+                "когда Rose закрыта.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),

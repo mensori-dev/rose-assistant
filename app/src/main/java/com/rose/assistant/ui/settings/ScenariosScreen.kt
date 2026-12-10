@@ -56,8 +56,7 @@ fun ScenariosScreen(vm: RoseViewModel, onBack: () -> Unit) {
         } else {
             Text(
                 text = "Обход читает уведомления выбранных приложений и говорит, кто " +
-                    "написал и кто ждёт ответа. Скажи «проверяй каждые 30 минут с 9 до 22» " +
-                    "или «чек», если надо прямо сейчас.",
+                    "написал и кто ждёт ответа. Расписание задаётся голосом или кнопкой ниже.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),

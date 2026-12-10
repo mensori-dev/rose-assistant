@@ -66,7 +66,7 @@ fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
         }
         if (facts.isEmpty()) {
             Text(
-                text = "Пока пусто. Скажи «запомни: …» или добавь ниже.",
+                text = "Пока пусто. Всё важное появится здесь само, а можно добавить вручную.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),

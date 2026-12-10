@@ -905,12 +905,19 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Всё, что Rose должна помнить в этом ответе, одним блоком. */
-    private fun contextBlock(): String {
+    private suspend fun contextBlock(): String {
         val app = getApplication<Application>()
         val parts = ArrayList<String>()
         parts += MemoryContext.clock(
             System.currentTimeMillis(),
             messages.lastOrNull { it.fromUser }?.createdAt,
+        )
+        // Обстановка: время суток, дорога или игра, усталые короткие реплики.
+        val recent = messages.filter { it.fromUser }.takeLast(2).map { it.text.trim().length }
+        parts += MemoryContext.situation(
+            System.currentTimeMillis(),
+            runCatching { RoseEyes.currentPackage() }.getOrNull(),
+            recent,
         )
         memory.promptBlock().takeIf { it.isNotBlank() }?.let { parts += it }
         MemoryContext.episodes(episodeStore.recent(3)).takeIf { it.isNotBlank() }?.let {
@@ -1810,7 +1817,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 NoteCommand.ListAll -> {
                     val list = noteStore.all()
                     if (list.isEmpty()) {
-                        answer("Заметок пока нет. Скажи «запиши: …».")
+                        answer("Заметок пока нет.")
                     } else {
                         val lines = buildList {
                             list.filter { !it.done }.forEach { add("• ${it.text}") }
@@ -1887,7 +1894,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                             answer("Напоминаний нет.")
                         } else {
                             val names = list.take(4).joinToString("; ") { it.text }
-                            answer("Какое убрать? Есть: $names. Скажи «убери напоминание про …».")
+                            answer("Какое убрать? Есть: $names.")
                         }
                     }
                     else -> {
@@ -1909,24 +1916,45 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
 
-        val timerLike = body.contains("таймер") || body.startsWith("засеки") ||
-            body.startsWith("отсчитай")
+        // Начинаем таймер только по явной просьбе: слово «таймер» в обычной
+        // болтовне («смотрел видос про таймер») не должно перехватывать разговор.
+        val timerCancel = (body.startsWith("отмени") || body.startsWith("убери") ||
+            body.startsWith("выключи") || body.startsWith("останови") ||
+            body.startsWith("сбрось")) && body.contains("таймер")
+        val timerStart = body.startsWith("таймер") ||
+            (body.contains("таймер") && listOf(
+                "поставь", "заведи", "запусти", "включи", "создай", "надо", "нужен", "нужно",
+            ).any { body.contains(it) })
+        val timerLike = timerStart || timerCancel ||
+            body.startsWith("засеки") || body.startsWith("отсчитай") ||
+            // «разбуди через 20 минут» — это таймер, а не будильник на время.
+            (body.startsWith("разбуди") && TimeParser.parseClock(cmd) == null &&
+                TimeParser.parseDuration(cmd) != null)
         if (timerLike) {
-            if (body.startsWith("отмени") || body.startsWith("убери") ||
-                body.startsWith("выключи") || body.startsWith("останови")
-            ) {
-                answer("Таймер отменяется кнопкой «Стоп» в приложении часов.")
+            if (timerCancel) {
+                answer("Таймер живёт в часах, оттуда я его не вижу. Гаси там.")
                 return true
             }
             val seconds = TimeParser.parseDuration(cmd)
             if (seconds == null || seconds <= 0) {
                 CrashLog.write("cmd", "timer: время не разобрано | $cmd")
-                answer("Скажи сколько: «таймер на 10 минут» или «засеки полчаса».")
-            } else if (PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
-                CrashLog.write("cmd", "timer ${seconds}s | $cmd")
-                answer("Таймер на ${TimeParser.durationText(seconds)}.")
+                answer("На сколько? Скажи время, и поставлю.")
             } else {
-                answer("Не нашла приложение часов, чтобы поставить таймер.")
+                when (val result = PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
+                    PhoneClock.Result.Ok -> {
+                        CrashLog.write("cmd", "timer ${seconds}s | $cmd")
+                        answer("Таймер на ${TimeParser.durationText(seconds)} поставила.")
+                    }
+
+                    PhoneClock.Result.NoClockApp ->
+                        answer("На телефоне нет часов, которые умеют таймеры. Поставить не могу.")
+
+                    PhoneClock.Result.Blocked ->
+                        answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
+
+                    is PhoneClock.Result.Failed ->
+                        answer("Часы не ответили (${result.reason}), таймер не поставлен.")
+                }
             }
             return true
         }
@@ -1938,20 +1966,59 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         if (alarmLike) {
             val clock = TimeParser.parseClock(cmd)
             if (clock == null) {
-                CrashLog.write("cmd", "alarm: время не разобрано | $cmd")
-                answer("Скажи время: «разбуди в 7:30» или «поставь будильник на 7 утра».")
-            } else if (PhoneClock.setAlarm(getApplication(), clock.hour, clock.minute, "Rose")) {
-                CrashLog.write("cmd", "alarm ${clock.hour}:${clock.minute} | $cmd")
-                answer("Будильник на ${TimeParser.clockText(clock)} поставила.")
+                // Без времени, но с длительностью — значит человек просит разбудить
+                // не «в 7», а через N минут. Это таймер, и он честно ставится.
+                val seconds = TimeParser.parseDuration(cmd)
+                if (seconds != null && seconds > 0) {
+                    when (val result = PhoneClock.setTimer(getApplication(), seconds, "Rose")) {
+                        PhoneClock.Result.Ok -> {
+                            CrashLog.write("cmd", "timer ${seconds}s (разбуди через) | $cmd")
+                            answer("Разбужу через ${TimeParser.durationText(seconds)}, таймер пошёл.")
+                        }
+
+                        PhoneClock.Result.NoClockApp ->
+                            answer("На телефоне нет часов, которые умеют таймеры. Разбудить не смогу.")
+
+                        PhoneClock.Result.Blocked ->
+                            answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
+
+                        is PhoneClock.Result.Failed ->
+                            answer("Часы не ответили (${result.reason}), таймер не поставлен.")
+                    }
+                } else {
+                    CrashLog.write("cmd", "alarm: время не разобрано | $cmd")
+                    answer("Во сколько? Скажи время, и поставлю.")
+                }
             } else {
-                answer("Не нашла приложение часов, чтобы поставить будильник.")
+                when (
+                    val result = PhoneClock.setAlarm(
+                        getApplication(),
+                        clock.hour,
+                        clock.minute,
+                        "Rose",
+                    )
+                ) {
+                    PhoneClock.Result.Ok -> {
+                        CrashLog.write("cmd", "alarm ${clock.hour}:${clock.minute} | $cmd")
+                        answer("Будильник на ${TimeParser.clockText(clock)} поставила.")
+                    }
+
+                    PhoneClock.Result.NoClockApp ->
+                        answer("На телефоне нет часов, которые умеют будильники. Поставить не могу.")
+
+                    PhoneClock.Result.Blocked ->
+                        answer("Android не дал открыть часы из фона. Открой Rose на экране и повтори.")
+
+                    is PhoneClock.Result.Failed ->
+                        answer("Часы не ответили (${result.reason}), будильник не поставлен.")
+                }
             }
             return true
         }
         if (body.contains("будильник") &&
             (body.startsWith("выключи") || body.startsWith("отключи") || body.startsWith("убери"))
         ) {
-            answer("Будильники выключаются в приложении часов. Ставить голосом я умею, а гасить нет.")
+            answer("Будильники я вижу только через часы. Хочешь, открою их?")
             return true
         }
 
@@ -1963,10 +2030,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val parsed = TimeParser.parseReminder(cmd)
             if (parsed == null) {
                 CrashLog.write("cmd", "reminder: время не разобрано | $cmd")
-                answer(
-                    "Скажи когда: «напомни в 18:30 купить хлеб», «напомни через час …» " +
-                        "или «каждый день в 8:00 …».",
-                )
+                answer("Когда напомнить? Скажи время.")
             } else {
                 val store = ReminderStore(getApplication())
                 val id = store.insert(
@@ -2026,7 +2090,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 scenarioStore.setEnabled(business.id, false)
                 ScenarioScheduler.cancel(getApplication(), business.id)
                 scenarioRevision++
-                answer("Обход выключила. Скажи «включи обход», когда снова надо.")
+                answer("Обход выключила. Включу, когда скажешь.")
             }
             return true
         }
@@ -2204,7 +2268,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                     else -> raw.trim().substringAfter("сделай в коде ").trim()
                 }
                 if (task.isBlank()) {
-                    answer("Скажи задачу: «код добавь кнопку…».")
+                    answer("Какую задачу решить?")
                 } else {
                     runCodeAgent(raw, task)
                 }
@@ -2229,15 +2293,9 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
 
-            // Вопросы про возможности не отдаём модели: она отвечает «не умею».
-            cmd.contains("что ты умеешь") || cmd.contains("какие функции") ||
-                cmd.contains("что можешь") || cmd.contains("твой стек") ||
-                cmd.contains("зачем ты нужна") || cmd.contains("умеешь открывать") ||
-                cmd.contains("можешь открывать") || cmd.contains("ты умеешь") ||
-                cmd.contains("цензур") -> {
-                answer(capabilitiesAnswer())
-                true
-            }
+            // Вопросы про возможности — обычный разговор: возможности описаны
+            // в системном промпте, ответ формулирует сама Rose. Заготовленный
+            // текст-шпаргалка звучал как инструкция, а не как человек.
 
             cmd.contains("покажи приложения") || cmd.contains("какие приложения") ||
                 cmd.contains("список приложений") || cmd.contains("что установлено") -> {
@@ -2248,7 +2306,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             agentTask != null -> {
                 when {
                     agentTask.isBlank() ->
-                        answer("Скажи задачу: «сделай на телефоне открой тикток и пролистай 10».")
+                        answer("Что сделать на телефоне?")
 
                     else -> {
                         val steps = parseChain(agentTask)
@@ -2331,7 +2389,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
             body == "автопилот" || body == "включи автопилот" ||
                 body == "автопилот включись" -> {
-                answer("Автопилот это команда «сделай на телефоне …». Скажи задачу, и я пойду по шагам.")
+                answer("Диктуй задачу, и я пойду по шагам.")
                 true
             }
 
@@ -2495,16 +2553,6 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         answerTo(raw, question)
     }
 
-    /** Короткий честный ответ про возможности: модель сюда не допускается. */
-    private fun capabilitiesAnswer(): String =
-        "Умею открывать любое приложение на телефоне, читать экран, нажимать по тексту, " +
-            "печатать, листать, отправлять с подтверждением, смотреть уведомления и делать " +
-            "снимок экрана. Ставлю напоминания («напомни в 18:30 …»), будильники " +
-            "(«разбуди в 7:00») и таймеры («таймер на 10 минут»). Ещё собираю партии и " +
-            "лиды, правлю код в GitHub и прогоняю обход сообщений по расписанию: скажи " +
-            "«проверяй каждые 30 минут с 9 до 22», а «чек» запустит его сразу. " +
-            "Если включишь «Расписание», скажу, что сегодня и завтра и когда первая пара."
-
     private fun stripMarkdown(text: String): String {
         var clean = text
             .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
@@ -2517,7 +2565,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         return clean
     }
 
-    /** Чистим разметку и не даём модели сказать «я не умею» вместо правды. */
+    /** Чистим разметку и английский отказ читать картинку. */
     private fun cleanReply(text: String): String {
         val clean = stripMarkdown(text)
         val lower = clean.lowercase(Locale.ROOT)
@@ -2525,12 +2573,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             return "Эта модель не видит картинки. Выбери в настройках модель с пометкой " +
                 "«видит фото» или напиши без фото."
         }
-        return if (clean.length < 400 && DENIALS.any { lower.contains(it) }) {
-            capabilitiesAnswer()
-        } else {
-            clean
-        }
+        return clean
     }
+
+    /** Модель забыла про руки и говорит «я не умею открывать приложения». */
+    private fun looksLikeDenial(text: String): Boolean =
+        text.length < 400 && DENIALS.any { text.lowercase(Locale.ROOT).contains(it) }
 
     private data class ChainStep(
         val kind: String,
@@ -2977,7 +3025,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
                 else -> runCatching {
                     github.dispatchBuild(settings, "android.yml")
-                    "Сборка запущена. Скажи «статус сборки», когда захочешь проверить."
+                    "Сборка запущена. Скажи, когда проверить статус."
                 }.getOrElse { "Не получилось: ${it.message ?: "ошибка"}." }
             }
             answerTo(raw, text)
@@ -2992,7 +3040,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
                 else -> runCatching {
                     val run = github.latestRun(settings)
-                        ?: return@runCatching "Сборок ещё не было. Скажи «собери приложение»."
+                        ?: return@runCatching "Сборок ещё не было, запускать нечего."
                     val base = github.describeRun(run)
                     if (run.status != "completed") {
                         base
@@ -3179,11 +3227,10 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun notFound(query: String, resolved: String): String {
         val similar = InstalledApps.suggest(getApplication(), resolved, 3)
         return if (similar.isEmpty()) {
-            "Не нашла приложение «$query». Скажи название как на иконке. " +
-                "Могу перечислить всё: скажи «покажи приложения»."
+            "Такого приложения на телефоне нет. Если хочешь, перечислю, что стоит."
         } else {
             "Не нашла «$query». Похожие: " +
-                similar.joinToString(", ") { it.label } + ". Скажи одно из них."
+                similar.joinToString(", ") { it.label } + ". Какое из них открыть?"
         }
     }
 
@@ -3311,15 +3358,15 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             // Если фото смотрела запасная модель, честно помечаем это в ленте.
             var visionBy: String? = null
             try {
+                val block = contextBlock()
+                val promptSettings = if (block.isBlank()) {
+                    settings
+                } else {
+                    settings.copy(
+                        personality = settings.personality + "\n\n" + block,
+                    )
+                }
                 val reply = withContext(Dispatchers.IO) {
-                    val block = contextBlock()
-                    val promptSettings = if (block.isBlank()) {
-                        settings
-                    } else {
-                        settings.copy(
-                            personality = settings.personality + "\n\n" + block,
-                        )
-                    }
                     client.complete(
                         settings = promptSettings,
                         history = conversation(),
@@ -3327,7 +3374,30 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                         onModelSwitched = { visionBy = it },
                     )
                 }
-                val clean = cleanReply(reply)
+                var clean = cleanReply(reply)
+                // Модель иногда забывает, что у неё есть руки. Вместо шаблонной
+                // шпаргалки даём ей один шанс ответить заново с напоминанием.
+                if (looksLikeDenial(clean)) {
+                    val retry = runCatching {
+                        withContext(Dispatchers.IO) {
+                            client.complete(
+                                settings = promptSettings.copy(
+                                    personality = promptSettings.personality + "\n\n" +
+                                        ABILITY_NUDGE,
+                                ),
+                                history = conversation(),
+                                sessionId = goSessionId,
+                                onModelSwitched = { visionBy = it },
+                            )
+                        }
+                    }.getOrNull()
+                    val second = retry?.let { cleanReply(it) }
+                    clean = if (second != null && !looksLikeDenial(second)) {
+                        second
+                    } else {
+                        "Приложения на телефоне я открываю, экран вижу. Скажи, что открыть."
+                    }
+                }
                 visionBy?.let { model ->
                     val noteRow = withContext(Dispatchers.IO) {
                         chat.insert(fromUser = false, text = "фото смотрела $model", kind = "note")
@@ -3545,6 +3615,13 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             "не имею доступа к приложениям", "не могу открывать прилож",
             "не могу лазить по прилож",
         )
+
+        /** Напоминание модели, если она забыла про службу доступности. */
+        const val ABILITY_NUDGE: String =
+            "Ты только что сказала, что не умеешь открывать приложения или читать экран. " +
+                "Это неправда: у тебя есть глаза и руки на этом телефоне, служба " +
+                "доступности открывает приложения, читает экран, нажимает и печатает. " +
+                "Ответь заново, коротко и по делу, в своём характере."
 
         /** Английский отказ читать картинку: последний фильтр перед показом и речью. */
         val IMAGE_JUNK = listOf(

@@ -180,7 +180,7 @@ fun TodayScreen(
             DayCard(
                 title = "Заметки: ${notes.size}",
                 caption = if (notes.isEmpty()) {
-                    "Пусто. Скажи «запиши: …» или добавь здесь."
+                    "Пусто. Можно добавить заметку здесь."
                 } else {
                     notes.take(2).joinToString("; ") { it.text }
                 },
