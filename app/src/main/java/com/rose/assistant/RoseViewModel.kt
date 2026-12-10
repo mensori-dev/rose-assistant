@@ -1228,7 +1228,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             WakeWordService.stop(app)
             return
         }
-        if (VoiceFiles.kwsInstalled(app)) {
+        if (VoiceFiles.asrInstalled(app)) {
             WakeWordService.start(app)
         } else {
             downloadWakeModel(andThenStart = true)
@@ -1244,8 +1244,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             val ok = withContext(Dispatchers.IO) {
                 VoiceFiles.download(
                     context = app,
-                    urlString = VoiceFiles.KWS_URL,
-                    targetDir = VoiceFiles.kwsDir(app),
+                    urlString = VoiceFiles.ASR_URL,
+                    targetDir = VoiceFiles.asrDir(app),
                 ) { progress -> wakeProgress = progress }
             }
             wakeProgress = null

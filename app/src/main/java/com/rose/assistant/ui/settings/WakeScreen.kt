@@ -13,6 +13,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -20,12 +25,28 @@ import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.wake.WakeWordService
+import kotlinx.coroutines.delay
 
 @Composable
 fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val settings = vm.settings
     val context = LocalContext.current
-    val kwsReady = VoiceFiles.kwsInstalled(context)
+    val modelReady = VoiceFiles.asrInstalled(context)
+    // Живой статус: пока экран открыт, раз в секунду спрашиваем службу, что
+    // она слышит. Так видно правду, а не догадку.
+    var listening by remember { mutableStateOf(WakeWordService.isRunning()) }
+    var heard by remember { mutableStateOf(WakeWordService.lastHeard()) }
+    var triggers by remember { mutableStateOf(WakeWordService.triggerCount()) }
+    var blocked by remember { mutableStateOf(WakeWordService.blockedReason()) }
+    LaunchedEffect(settings.wakeEnabled) {
+        while (true) {
+            listening = WakeWordService.isRunning()
+            heard = WakeWordService.lastHeard()
+            triggers = WakeWordService.triggerCount()
+            blocked = WakeWordService.blockedReason()
+            delay(1_000L)
+        }
+    }
 
     SectionScaffold(title = "Слово «Роуз»", onBack = onBack) {
         SectionTitle("Слово «Роуз»")
@@ -45,7 +66,7 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 onCheckedChange = vm::setWakeEnabled,
             )
         }
-        if (!kwsReady) {
+        if (!modelReady) {
             val progress = vm.wakeProgress
             Row(
                 modifier = Modifier
@@ -57,7 +78,7 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     text = if (progress != null) {
                         "Скачиваю модель: ${(progress * 100).toInt()}%"
                     } else {
-                        "Модель слова, около 6 МБ"
+                        "Модель распознавания, около 28 МБ"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -77,7 +98,7 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
             }
         } else {
             Text(
-                text = "Модель готова. Скажи «Роуз», даже если экран выключен.",
+                text = "Модель готова. Скажи «Роза», даже если экран выключен.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.padding(start = 8.dp),
@@ -87,16 +108,13 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
         // Честный статус: человек должен видеть, слушает Rose или нет, а не
         // догадываться по тишине. После перезагрузки Android иногда не даёт
         // микрофон до первого открытия приложения, и об этом сказано прямо.
-        if (settings.wakeEnabled && kwsReady) {
-            val listening = WakeWordService.isRunning()
+        if (settings.wakeEnabled && modelReady) {
             Text(
                 text = if (listening) {
                     "Слушаю прямо сейчас."
                 } else {
                     "Слух сейчас выключен" +
-                        WakeWordService.blockedReason().takeIf { it.isNotBlank() }
-                            ?.let { ": $it" }
-                            .orEmpty() +
+                        blocked.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() +
                         ". Открой Rose, и я снова начну слушать."
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -107,6 +125,14 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 },
                 modifier = Modifier.padding(start = 8.dp, top = 6.dp),
             )
+            if (heard.isNotBlank()) {
+                Text(
+                    text = "Последнее, что слышала: «$heard». Позвала: $triggers раз.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                )
+            }
         }
         Text(
             text = "Микрофон работает в фоне, это несколько процентов батареи в день. " +
