@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
@@ -183,12 +184,16 @@ fun RowItem(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (!caption.isNullOrBlank()) {
                 Text(
                     text = caption,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -286,6 +291,7 @@ fun Pill(
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
