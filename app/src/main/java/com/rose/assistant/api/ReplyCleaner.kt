@@ -20,11 +20,16 @@ object ReplyCleaner {
     )
 
     private val FENCED_JSON = Regex(
-        "(?is)```[a-z_]*\\s*\\{\\s*\"(?:name|tool|function)\"\\s*:.*?```",
+        "(?is)```[a-z_]*\\s*[{]\\s*\"(?:name|tool|function)\"\\s*:.*?```",
     )
 
+    /**
+     * Голый JSON-вызов. Фигурные скобки только в классах `[{]` / `[}]`:
+     * Android компилирует регекспы через ICU и падает на голой `}`,
+     * хотя на JVM всё проходит. Именно на этом 11.12 приложение вылетало.
+     */
     private val BARE_CALL = Regex(
-        "(?is)^\\s*\\{\\s*\"(?:name|tool|function)\"\\s*:.*}\\s*$",
+        "(?is)^\\s*[{]\\s*\"(?:name|tool|function)\"\\s*:.*[}]\\s*$",
     )
 
     /** Был ли в ответе вызов инструмента. */
