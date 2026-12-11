@@ -28,7 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,11 +45,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rose.assistant.data.ALL_MODEL_IDS
 import com.rose.assistant.data.ModelOption
 import com.rose.assistant.data.modelOption
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.rose.assistant.ui.theme.RoseBackgroundBrush
 
 /** Общая рамка экрана настроек: фон, шапка с «назад» и свиток. */
@@ -109,16 +115,26 @@ fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF111114),
+                checkedTrackColor = Color(0xFFF4F4F6),
+                uncheckedThumbColor = Color(0xFFB9B9C0),
+                uncheckedTrackColor = Color(0xFF2A2A30),
+                uncheckedBorderColor = Color.Transparent,
+            ),
+        )
     }
 }
 
@@ -144,12 +160,10 @@ fun CollapsibleHeader(
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-        letterSpacing = 2.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = modifier.padding(top = 24.dp, bottom = 8.dp),
+        modifier = modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp),
     )
 }
 
@@ -169,7 +183,7 @@ fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
                 .clip(CircleShape)
                 .border(
                     width = 1.5.dp,
-                    color = if (selected) Color(0xFFE94560) else MaterialTheme.colorScheme.outline,
+                    color = if (selected) Color(0xFFF4F4F6) else MaterialTheme.colorScheme.outline,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -179,7 +193,7 @@ fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit) {
                     modifier = Modifier
                         .size(9.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE94560)),
+                        .background(Color(0xFFF4F4F6)),
                 )
             }
         }
@@ -197,7 +211,7 @@ fun ModelPickerRow(current: String, onClick: () -> Unit) {
     val option = modelOption(current)
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = Color(0xFF101013),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -231,7 +245,7 @@ fun ModelPickerRow(current: String, onClick: () -> Unit) {
             Text(
                 text = "Выбрать",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE94560),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -252,7 +266,7 @@ fun ModelOptionRow(option: ModelOption, selected: Boolean, onSelect: () -> Unit)
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
-                    tint = Color(0xFFE94560),
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -282,12 +296,12 @@ fun ModelOptionRow(option: ModelOption, selected: Boolean, onSelect: () -> Unit)
 fun VisionBadge(text: String) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = Color(0xFFE94560).copy(alpha = 0.14f),
+        color = Color(0xFF1A1A1E),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFE94560),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
@@ -315,43 +329,81 @@ fun visionModelIds(): List<String> =
 
 @Composable
 fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
     Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
         color = if (selected) {
-            MaterialTheme.colorScheme.onPrimary
+            MaterialTheme.colorScheme.onSurface
         } else {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onSurfaceVariant
         },
         modifier = Modifier
-            .clip(shape)
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-            )
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 1f else 0.45f),
-                shape,
-            )
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color(0xFF232329) else Color(0xFF17171B))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        maxLines = 1,
     )
 }
 
 @Composable
 fun PresetChip(label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
     Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
-            .clip(shape)
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), shape)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF17171B))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        maxLines = 1,
     )
+}
+
+/**
+ * Ползунок с числом в скруглённом квадрате: подпись слева, значение справа,
+ * дорожка под ними. Один такой на все настройки островка и голоса.
+ */
+@Composable
+fun ValueSlider(
+    label: String,
+    value: Int,
+    range: IntRange,
+    suffix: String = "",
+    onChange: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "$value$suffix",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF17171B))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFFF4F4F6),
+                activeTrackColor = Color(0xFFF4F4F6),
+                inactiveTrackColor = Color(0xFF2A2A30),
+            ),
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
 }
 
 @Composable

@@ -1,76 +1,79 @@
 package com.rose.assistant.ui.settings
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 
 @Composable
 fun RemindersScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val settings = vm.settings
+    val reminders = remember(vm.reminderRevision) { vm.reminders() }
 
     SectionScaffold(title = "Напоминания", onBack = onBack) {
-        SectionTitle("Напоминания")
-
         Text(
-            text = "Напоминания, будильники и таймеры ставятся обычной фразой, без " +
-                "заученных команд. Напоминание придёт уведомлением и голосом, даже " +
-                "когда Rose закрыта.",
+            text = "Ставятся обычной фразой, без заученных команд. Придут уведомлением " +
+                "и голосом, даже когда Rose закрыта.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
-        SwitchLine(
-            label = "Проговаривать голосом",
-            checked = settings.readReminders,
-            onChange = { enabled ->
-                vm.updateSettings { it.copy(readReminders = enabled) }
-            },
-        )
-        val reminders = remember(vm.reminderRevision) { vm.reminders() }
-        if (reminders.isEmpty()) {
-            Text(
-                text = "Пока пусто.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+
+        SectionTitle("Голос")
+        SectionCard {
+            SwitchRow(
+                title = "Проговаривать голосом",
+                checked = settings.readReminders,
+                onChange = { enabled -> vm.updateSettings { it.copy(readReminders = enabled) } },
+                icon = Icons.Filled.Notifications,
             )
         }
-        reminders.forEach { reminder ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = reminder.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 8.dp, top = 6.dp),
-                    )
-                    Text(
-                        text = vm.reminderLabel(reminder),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+
+        SectionTitle("Сейчас")
+        if (reminders.isEmpty()) {
+            SectionCard {
+                Text(
+                    text = "Пока тихо. Скажи «напомни» и время, и появится здесь.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                )
+            }
+        } else {
+            SectionCard {
+                reminders.forEachIndexed { index, reminder ->
+                    if (index > 0) RowDivider()
+                    RowItem(
+                        title = reminder.text,
+                        caption = vm.reminderLabel(reminder),
+                        showChevron = false,
+                        trailing = {
+                            TextButton(
+                                onClick = { vm.deleteReminder(reminder.id) },
+                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            ) { Text("×") }
+                        },
                     )
                 }
-                TextButton(onClick = { vm.deleteReminder(reminder.id) }) { Text("×") }
             }
-        }
-        if (reminders.isNotEmpty()) {
-            TextButton(onClick = vm::deleteAllReminders) { Text("Убрать все") }
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton(text = "Убрать все", onClick = vm::deleteAllReminders)
         }
 
         Spacer(Modifier.height(32.dp))
