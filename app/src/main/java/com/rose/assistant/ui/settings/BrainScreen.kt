@@ -154,7 +154,7 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 model = it
                 saved = false
             },
-            label = { Text("Модель") },
+            label = { Text("Свой id модели") },
             placeholder = { Text("например: glm-4.7-flash") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),

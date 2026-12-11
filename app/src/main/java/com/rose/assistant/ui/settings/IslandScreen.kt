@@ -442,6 +442,11 @@ private fun TrimSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFFF4F4F6),
+                activeTrackColor = Color(0xFFF4F4F6),
+                inactiveTrackColor = Color(0xFF2A2A30),
+            ),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 12.dp),
