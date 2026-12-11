@@ -199,11 +199,20 @@ object TimeParser {
     /** Любая длительность в тексте: «таймер на 10 минут», «засеки полчаса». */
     fun parseDuration(raw: String): Int? {
         val toks = tokens(raw.lowercase(Locale.ROOT).replace('ё', 'е'))
+        // Берём длительность, которая дотягивается дальше всех по тексту:
+        // «минута таймер на две минуты» даёт две минуты, а «2 часа 30 минут»
+        // остаётся двумя с половиной часами, а не тридцатью минутами.
+        var bestEnd = -1
+        var best = 0
         for (i in toks.indices) {
             val found = scanDuration(toks, i) ?: continue
-            if (found.first > 0) return found.first
+            if (found.first <= 0) continue
+            if (found.second > bestEnd || (found.second == bestEnd && found.first > best)) {
+                bestEnd = found.second
+                best = found.first
+            }
         }
-        return null
+        return best.takeIf { it > 0 }
     }
 
     /** Часы и минуты для будильника: «в 7:30», «на 7 утра», «разбуди в семь». */

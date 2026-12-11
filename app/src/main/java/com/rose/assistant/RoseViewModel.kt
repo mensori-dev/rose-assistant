@@ -266,6 +266,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingSendAt = 0L
     private var pendingSendPackage: String? = null
 
+    /**
+     * Мы уже спросили «во сколько?» или «на сколько?». Следующая реплика с
+     * временем должна поставить будильник или таймер, а не уйти в болтовню:
+     * вчера на «на 9:30» модель просто сказала «поставила», а будильника не было.
+     */
+    private var pendingClockKind: ClockCommand.Kind? = null
+    private var pendingClockAt = 0L
+
     /** Текущая команда глаз/рук и текущий ответ модели: их можно остановить. */
     private var eyesJob: Job? = null
     private var replyJob: Job? = null
@@ -1817,6 +1825,27 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
         // Речь может начинаться с обращения и вежливых вставок.
         val body = cmd
 
+        // Продолжение часов: мы уже спросили время, теперь его надо применить.
+        pendingClockKind?.let { kind ->
+            val fresh = System.currentTimeMillis() - pendingClockAt < 120_000
+            if (!fresh) {
+                pendingClockKind = null
+            } else if (kind == ClockCommand.Kind.TIMER) {
+                val seconds = TimeParser.parseDuration(body)
+                if (seconds != null) {
+                    pendingClockKind = null
+                    return handleCommandInner("поставь таймер на $seconds секунд")
+                }
+            } else {
+                val clock = TimeParser.parseClock(body)
+                if (clock != null) {
+                    pendingClockKind = null
+                    val text = TimeParser.clockText(clock)
+                    return handleCommandInner("поставь будильник на $text")
+                }
+            }
+        }
+
         // Подтверждение опасного шага: «отправь» → «да»/«нет».
         pendingSend?.let { action ->
             val pending = action
@@ -2224,6 +2253,8 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
             is ClockCommand.MissingTime -> {
                 CrashLog.write("cmd", "clock: время не разобрано | $cmd")
+                pendingClockKind = command.kind
+                pendingClockAt = System.currentTimeMillis()
                 answer(
                     if (command.kind == ClockCommand.Kind.TIMER) {
                         "На сколько? Скажи время, и поставлю."
@@ -2799,7 +2830,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Чистим разметку и английский отказ читать картинку. */
     private fun cleanReply(text: String): String {
-        val clean = ActionStyle.feminize(stripMarkdown(text))
+        // Вызов инструмента не должен дойти ни до ленты, ни до озвучки.
+        val stripped = com.rose.assistant.api.ReplyCleaner.clean(text)
+        if (stripped.isBlank() && com.rose.assistant.api.ReplyCleaner.hadCall(text)) {
+            return "Тут пришёл вызов инструмента, а не ответ. Скажи словами, чего хочешь."
+        }
+        val clean = ActionStyle.feminize(stripMarkdown(stripped))
         val lower = clean.lowercase(Locale.ROOT)
         if (clean.length < 300 && IMAGE_JUNK.any { lower.contains(it) }) {
             return "Эта модель не видит картинки. Выбери в настройках модель с пометкой " +
@@ -3843,6 +3879,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Добавляет сообщение в ленту без дублей, если его уже подтянул reloadChat. */
     private fun appendMessage(row: ChatRow) {
+        // Пустой пузырь не рисуем: ни текста, ни вложений, ни служебного типа.
+        val hasContent = row.text.isNotBlank() ||
+            row.image != null ||
+            row.kind != null ||
+            row.attachments.isNotEmpty()
+        if (!hasContent) return
         messages = messages.filterNot { it.id == row.id } +
             UiMessage(
                 row.id,

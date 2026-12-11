@@ -155,6 +155,17 @@ class TimeParserTest {
     }
 
     @Test
+    fun `лишнее слово в начале не съедает две минуты`() {
+        // Вчера: «минута таймер на две минуты» ставило минуту вместо двух.
+        assertEquals(120, TimeParser.parseDuration("минута таймер на две минуты"))
+    }
+
+    @Test
+    fun `две длительности складываются как одна`() {
+        assertEquals(9000, TimeParser.parseDuration("2 часа 30 минут"))
+    }
+
+    @Test
     fun `заглавная первая буква не мешает`() {
         val parsed = TimeParser.parseReminder("Напомни завтра в 9:30 планёрка", now())
         assertNotNull(parsed)
