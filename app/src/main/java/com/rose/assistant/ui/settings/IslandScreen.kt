@@ -63,8 +63,6 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
     }
 
     SectionScaffold(title = "Островок и аватар", onBack = onBack) {
-        SectionTitle("Островок и аватар")
-
         SectionCard {
             MascotPreview(
                 style = settings.islandStyle,
