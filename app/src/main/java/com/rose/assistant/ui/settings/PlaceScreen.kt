@@ -24,7 +24,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 import com.rose.assistant.place.PlaceService
 import com.rose.assistant.place.PlaceState
 import kotlinx.coroutines.delay
@@ -72,21 +87,13 @@ fun PlaceScreen(vm: RoseViewModel, onBack: () -> Unit) {
     }
 
     SectionScaffold(title = "Место", onBack = onBack) {
-        SectionTitle("Понимать, где я")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Дом, работа, магазин, аптека, учёба",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
+        SectionTitle("Где я")
+        SectionCard {
+            SwitchRow(
+                title = "Понимать, где я",
+                caption = "Дом, работа, магазин, аптека, учёба",
                 checked = settings.placeEnabled,
-                onCheckedChange = { enabled ->
+                onChange = { enabled ->
                     vm.setPlaceEnabled(enabled)
                     if (enabled && !hasFine) {
                         fineLauncher.launch(
@@ -97,37 +104,45 @@ fun PlaceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         )
                     }
                 },
+                icon = Icons.Filled.LocationOn,
             )
-        }
-
-        val status = when {
-            !settings.placeEnabled -> "Выключено. Rose не знает, где ты."
-            !hasFine -> "Нет разрешения на геолокацию."
-            phrase != null -> "Сейчас: $phrase."
-            running -> "Ищу тебя, нужно несколько секунд."
-            else -> "Служба места не запустилась."
-        }
-        Text(
-            text = status,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (phrase != null || !settings.placeEnabled) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.error
-            },
-            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
-        )
-        if (updatedAt > 0L) {
-            Text(
-                text = "Координаты обновлялись ${ago(updatedAt)}.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+            RowDivider()
+            val status = when {
+                !settings.placeEnabled -> "Выключено. Rose не знает, где ты."
+                !hasFine -> "Нет разрешения на геолокацию"
+                phrase != null -> phrase!!
+                running -> "Ищу тебя, нужно несколько секунд"
+                else -> "Служба места не запустилась"
+            }
+            RowItem(
+                title = "Сейчас",
+                caption = if (updatedAt > 0L) {
+                    "$status · обновлялось ${ago(updatedAt)}"
+                } else {
+                    status
+                },
+                showChevron = false,
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (phrase != null && settings.placeEnabled) {
+                                    Color(0xFF34C759)
+                                } else {
+                                    Color(0xFF4A4A52)
+                                },
+                            ),
+                    )
+                },
             )
         }
 
         if (!hasFine) {
-            TextButton(
+            Spacer(Modifier.height(10.dp))
+            PrimaryButton(
+                text = "Разрешить геолокацию",
                 onClick = {
                     fineLauncher.launch(
                         arrayOf(
@@ -136,48 +151,61 @@ fun PlaceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         ),
                     )
                 },
-            ) { Text("Разрешить геолокацию") }
+            )
         } else if (!hasBackground) {
-            TextButton(
-                onClick = { backgroundLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) },
-            ) { Text("Разрешить всегда в фоне") }
+            Spacer(Modifier.height(10.dp))
+            PrimaryButton(
+                text = "Разрешить всегда в фоне",
+                onClick = {
+                    backgroundLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                },
+            )
         }
 
-        Spacer(Modifier.height(18.dp))
         SectionTitle("Мои места")
         Text(
             text = "Отметь один раз, когда будешь на месте. Дальше Rose сама " +
                 "называет это домом или работой.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
         )
-        Row {
-            TextButton(
-                enabled = hasFix,
-                onClick = { vm.markHome() },
-            ) { Text("Это мой дом") }
-            TextButton(
-                enabled = hasFix,
-                onClick = { vm.markWork() },
-            ) { Text("Это моя работа") }
-        }
         val home = PlaceState.home(context) != null
         val work = PlaceState.work(context) != null
-        Text(
-            text = "Дом: ${if (home) "отмечен" else "не отмечен"}. " +
-                "Работа: ${if (work) "отмечена" else "не отмечена"}.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 8.dp),
-        )
+        SectionCard {
+            RowItem(
+                title = "Дом",
+                caption = if (home) "Отмечен" else "Не отмечен",
+                icon = Icons.Filled.Home,
+                onClick = if (hasFix) ({ vm.markHome() }) else null,
+                showChevron = hasFix,
+            )
+            RowDivider()
+            RowItem(
+                title = "Работа",
+                caption = if (work) "Отмечена" else "Не отмечена",
+                icon = Icons.Filled.Work,
+                onClick = if (hasFix) ({ vm.markWork() }) else null,
+                showChevron = hasFix,
+            )
+        }
+        if (!hasFix) {
+            Text(
+                text = "Отметить можно, когда появится геолокация.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+            )
+        }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
             text = "Координаты остаются на телефоне и не пишутся в память или GitHub. " +
                 "В памяти остаются только слова: дома, на работе, в аптеке. " +
                 "Проверка раз в пять минут и при заметном перемещении.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 4.dp),
         )
 
         Spacer(Modifier.height(32.dp))

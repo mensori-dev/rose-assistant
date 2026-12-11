@@ -17,7 +17,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Icon
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 
 /**
  * Расписание ЧКТ: та же публичная ссылка, что у телеграм-бота. Группа хранится
@@ -34,22 +46,23 @@ fun ScheduleScreen(vm: RoseViewModel, onBack: () -> Unit) {
     }
 
     SectionScaffold(title = "Расписание", onBack = onBack) {
-        SectionTitle("Расписание ЧКТ")
         Text(
-            text = "Rose читает тот же schedule.json, что и бот расписания. Пара " +
-                "напоминаний остаётся у бота, а здесь она просто знает, что у тебя " +
-                "сегодня и завтра.",
+            text = "Rose читает тот же schedule.json, что и бот расписания. Здесь она " +
+                "просто знает, что у тебя сегодня и завтра.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 10.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
 
-        SwitchLine(
-            label = "Знать моё расписание",
-            checked = settings.scheduleEnabled,
-            onChange = vm::setScheduleEnabled,
-        )
-
+        SectionTitle("Группа")
+        SectionCard {
+            SwitchRow(
+                title = "Знать моё расписание",
+                checked = settings.scheduleEnabled,
+                onChange = vm::setScheduleEnabled,
+                icon = Icons.Filled.CalendarMonth,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = group,
@@ -57,27 +70,20 @@ fun ScheduleScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 group = it
                 vm.setScheduleGroup(it)
             },
-            label = { Text("Группа, например Ю-11") },
+            label = { Text("Например Ю-11") },
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        ) {
-            Button(onClick = { vm.refreshSchedule(force = true) }) {
-                Text("Обновить")
-            }
-        }
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton(text = "Обновить", onClick = { vm.refreshSchedule(force = true) })
 
         if (vm.scheduleLoading) {
             Text(
                 text = "Скачиваю расписание…",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
             )
         }
         vm.scheduleError?.let { error ->
@@ -85,60 +91,76 @@ fun ScheduleScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 text = error,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
             )
         }
 
         if (groups.isNotEmpty()) {
             SectionTitle("Группы из файла")
             val visible = groups.filter { group.isBlank() || it.contains(group, ignoreCase = true) }
-            visible.take(40).forEach { name ->
-                VoiceRow(
-                    label = name,
-                    selected = name.equals(settings.scheduleGroup, ignoreCase = true),
-                    onSelect = {
-                        group = name
-                        vm.setScheduleGroup(name)
-                    },
-                )
+            SectionCard {
+                visible.take(40).forEachIndexed { index, name ->
+                    if (index > 0) RowDivider()
+                    RowItem(
+                        title = name,
+                        onClick = {
+                            group = name
+                            vm.setScheduleGroup(name)
+                        },
+                        showChevron = false,
+                        trailing = if (name.equals(settings.scheduleGroup, ignoreCase = true)) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
             if (visible.size > 40) {
                 Text(
                     text = "И ещё ${visible.size - 40}. Уточни название, чтобы сузить список.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                 )
             }
         }
 
         if (settings.scheduleEnabled) {
             SectionTitle("Что она скажет")
-            SwitchLine(
-                label = "Говорить о парах утром и вечером",
-                checked = settings.scheduleTalk,
-                onChange = vm::setScheduleTalk,
-            )
-            val today = vm.scheduleTodayLine()
-            val tomorrow = vm.scheduleTomorrowLine()
-            Text(
-                text = today ?: "На сегодня данных пока нет. Нажми «Обновить».",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
-            )
-            Text(
-                text = tomorrow ?: "На завтра данных пока нет.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
-            )
+            SectionCard {
+                SwitchRow(
+                    title = "Говорить о парах утром и вечером",
+                    checked = settings.scheduleTalk,
+                    onChange = vm::setScheduleTalk,
+                    icon = Icons.Filled.Notifications,
+                )
+                RowDivider()
+                RowItem(
+                    title = "Сегодня",
+                    caption = vm.scheduleTodayLine() ?: "Данных нет, нажми «Обновить»",
+                    showChevron = false,
+                )
+                RowDivider()
+                RowItem(
+                    title = "Завтра",
+                    caption = vm.scheduleTomorrowLine() ?: "Данных нет",
+                    showChevron = false,
+                )
+            }
             Text(
                 text = "Спроси голосом: «что сегодня», «что завтра», " +
                     "«когда первая пара», «что сейчас».",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                modifier = Modifier.padding(start = 8.dp, top = 10.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 4.dp, top = 10.dp),
             )
         }
     }

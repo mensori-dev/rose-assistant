@@ -18,7 +18,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Memory
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.GhostButton
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 
 @Composable
 fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
@@ -31,108 +43,112 @@ fun MemoryScreen(vm: RoseViewModel, onBack: () -> Unit) {
             text = "Факты, которые Rose помнит между сессиями. Она подмешивает их " +
                 "в ответы, но не пересказывает без вопроса.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
         val facts = remember(vm.memoryRevision) { vm.memoryFacts() }
-        SwitchLine(
-            label = "Запоминать самой",
-            checked = vm.settings.autoMemory,
-            onChange = vm::setAutoMemory,
-        )
-        Text(
-            text = "Раз в несколько сообщений Rose тихо вытаскивает из разговора " +
-                "устойчивые факты о тебе: имя, семья, работа, привычки, планы. " +
-                "Пароли, коды и ключи она не запоминает.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-        )
-        facts.forEach { fact ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = fact,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
-                )
-                TextButton(onClick = { vm.removeMemoryFact(fact) }) { Text("×") }
-            }
+
+        SectionTitle("Запоминание")
+        SectionCard {
+            SwitchRow(
+                title = "Запоминать самой",
+                caption = "Имя, семья, работа, привычки, планы. Пароли и коды не запоминает",
+                checked = vm.settings.autoMemory,
+                onChange = vm::setAutoMemory,
+                icon = Icons.Filled.Memory,
+            )
         }
+
+        SectionTitle("Факты")
         if (facts.isEmpty()) {
-            Text(
-                text = "Пока пусто. Всё важное появится здесь само, а можно добавить вручную.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = memoryDraft,
-                onValueChange = { memoryDraft = it },
-                label = { Text("Новый факт") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = {
-                    if (memoryDraft.isNotBlank()) {
-                        vm.addMemoryFact(memoryDraft)
-                        memoryDraft = ""
-                    }
-                },
-            ) {
-                Text("Запомнить")
+            SectionCard {
+                Text(
+                    text = "Пока пусто. Появится само или добавь вручную ниже.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                )
+            }
+        } else {
+            SectionCard {
+                facts.forEachIndexed { index, fact ->
+                    if (index > 0) RowDivider()
+                    RowItem(
+                        title = fact,
+                        showChevron = false,
+                        trailing = {
+                            TextButton(
+                                onClick = { vm.removeMemoryFact(fact) },
+                                colors = androidx.compose.material3.ButtonDefaults
+                                    .textButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                            ) { Text("×") }
+                        },
+                    )
+                }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = memoryDraft,
+            onValueChange = { memoryDraft = it },
+            label = { Text("Новый факт") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        GhostButton(
+            text = "Запомнить",
+            onClick = {
+                if (memoryDraft.isNotBlank()) {
+                    vm.addMemoryFact(memoryDraft)
+                    memoryDraft = ""
+                }
+            },
+        )
         if (facts.isNotEmpty()) {
-            TextButton(onClick = vm::clearMemory) { Text("Очистить память") }
+            GhostButton(text = "Очистить память", onClick = vm::clearMemory)
         }
 
         SectionTitle("GitHub")
-        SwitchLine(
-            label = "Хранить память в GitHub",
-            checked = vm.settings.memorySync,
-            onChange = vm::setMemorySyncEnabled,
-        )
         var repoDraft by remember(vm.settings.memoryRepo) {
             mutableStateOf(vm.settings.memoryRepo)
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = repoDraft,
-                onValueChange = { repoDraft = it },
-                label = { Text("Репозиторий, owner/name") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
+        SectionCard {
+            SwitchRow(
+                title = "Хранить память в GitHub",
+                caption = "Только приватный репозиторий",
+                checked = vm.settings.memorySync,
+                onChange = vm::setMemorySyncEnabled,
+                icon = Icons.Filled.Cloud,
             )
-            TextButton(onClick = { vm.setMemoryRepo(repoDraft) }) { Text("Сохранить") }
         }
-        Text(
-            text = "Только приватный репозиторий. Пароли, коды и токены туда не " +
-                "пишутся. Нужен токен GitHub из раздела «Код на телефоне».",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = repoDraft,
+            onValueChange = { repoDraft = it },
+            label = { Text("Репозиторий, owner/name") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
-        TextButton(
-            onClick = vm::syncMemoryNow,
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton(
+            text = if (vm.memorySyncBusy) "Синхронизирую…" else "Синхронизировать сейчас",
             enabled = !vm.memorySyncBusy,
-        ) {
-            Text(if (vm.memorySyncBusy) "Синхронизирую…" else "Синхронизировать сейчас")
-        }
+            onClick = vm::syncMemoryNow,
+        )
+        Text(
+            text = "Пароли, коды и токены туда не пишутся. Нужен токен GitHub из " +
+                "раздела «Код на телефоне». Репозиторий сохраняется той же кнопкой.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        GhostButton(text = "Сохранить репозиторий", onClick = { vm.setMemoryRepo(repoDraft) })
         if (vm.memorySyncStatus.isNotBlank()) {
             Text(
                 text = vm.memorySyncStatus,
