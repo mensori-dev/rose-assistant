@@ -200,7 +200,7 @@ fun LeadsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 110.dp),
             ) {
                 items(vm.leads, key = { it.id }) { lead ->
                     LeadCard(lead) { vm.openLead(lead) }
@@ -363,7 +363,7 @@ private fun LeadDetailScreen(vm: SalesViewModel, lead: Lead, messages: List<Chat
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 110.dp),
             ) {
                 items(messages, key = { it.id }) { message ->
                     LeadMessageBubble(message)

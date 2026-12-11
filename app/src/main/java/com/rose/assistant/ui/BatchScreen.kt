@@ -170,7 +170,7 @@ fun BatchScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = 110.dp),
         ) {
             items(vm.items, key = { it.id }) { item ->
                 BatchItemCard(

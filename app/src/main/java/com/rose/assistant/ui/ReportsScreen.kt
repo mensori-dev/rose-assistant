@@ -111,7 +111,7 @@ fun ReportsScreen(vm: SalesViewModel, onBack: () -> Unit = {}) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = 110.dp),
         ) {
             item { PermissionsCard() }
             item {
@@ -402,14 +402,14 @@ private fun PermissionsCard() {
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+        color = Color(0xFF101013),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = "Что нужно разрешить",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             PermissionRow(
                 label = "Уведомления",
