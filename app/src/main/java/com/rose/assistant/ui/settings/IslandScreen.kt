@@ -42,6 +42,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
 import com.rose.assistant.ui.components.RowDivider
 import com.rose.assistant.ui.components.SectionCard
 import com.rose.assistant.ui.components.SwitchRow
@@ -156,6 +157,7 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
             }
         }
 
+        SectionCard {
         SwitchLine(
             label = "Дом — фронтальная камера",
             checked = settings.islandCameraHome,
@@ -335,6 +337,7 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 vm.updateSettings { it.copy(islandHaptics = value) }
             },
         )
+        }
         TextButton(
             onClick = {
                 vm.updateSettings {
@@ -392,7 +395,8 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, top = 6.dp),
         )
 
-        Button(
+        PrimaryButton(
+            text = if (overlayOn) "Разрешение поверх окон есть" else "Разрешить поверх других окон",
             onClick = {
                 context.startActivity(
                     Intent(
@@ -401,14 +405,8 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     ),
                 )
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-        ) {
-            Text(
-                if (overlayOn) "Разрешение поверх окон есть" else "Разрешить поверх других окон",
-            )
-        }
+            modifier = Modifier.padding(top = 10.dp),
+        )
         Text(
             text = "Без этого разрешения островок не покажется. После выдачи вернись " +
                 "в Rose: он поднимется сам.",
