@@ -269,6 +269,7 @@ fun Pill(
     text: String,
     selected: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text = text,
@@ -278,7 +279,8 @@ fun Pill(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = Modifier
+        textAlign = TextAlign.Center,
+        modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) Color(0xFF232329) else PillFill)
             .clickable(onClick = onClick)

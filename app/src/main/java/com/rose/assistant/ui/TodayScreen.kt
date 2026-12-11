@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.SalesViewModel
+import com.rose.assistant.ui.components.Pill
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.StatTile
 import com.rose.assistant.ui.theme.RoseBlood
 import com.rose.assistant.ui.theme.RoseBloodDeep
 import java.text.SimpleDateFormat
@@ -204,28 +209,24 @@ fun TodayScreen(
                 QuickLink("Отчёты", onOpenReports, Modifier.weight(1f))
             }
         }
+
+        // Пустота не молчит дыркой: одна тихая фраза закрывает экран.
+        if (firstApproval == null && sales.followUps.isEmpty() && reminders.isEmpty()) {
+            item {
+                Text(
+                    text = "На сегодня больше ничего. Скажи, что ещё повесить.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(start = 4.dp, top = 10.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun DayStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF101013))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-        )
-    }
+    StatTile(value = value, label = label, modifier = modifier)
 }
 
 @Composable
@@ -238,70 +239,31 @@ private fun DayCard(
     actionEnabled: Boolean = true,
     onAction: (() -> Unit)? = null,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF101013))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(Color(0xFF1A1A1E)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction, enabled = actionEnabled) { Text(actionLabel) }
-        } else {
-            Icon(
-                imageVector = Icons.Filled.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
+    SectionCard {
+        RowItem(
+            title = title,
+            caption = caption,
+            icon = icon,
+            onClick = if (actionLabel == null) onClick else null,
+            showChevron = actionLabel == null,
+            trailing = if (actionLabel != null && onAction != null) {
+                {
+                    TextButton(
+                        onClick = onAction,
+                        enabled = actionEnabled,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text(actionLabel) }
+                }
+            } else {
+                null
+            },
+        )
     }
 }
 
 @Composable
 private fun QuickLink(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xFF17171B))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-    )
+    Pill(text = label, onClick = onClick, modifier = modifier)
 }
