@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,6 +42,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 import com.rose.assistant.data.ISLAND_LIMIT
 import com.rose.assistant.data.ISLAND_MINIMAL
 import com.rose.assistant.data.ISLAND_ROSE
@@ -58,101 +65,97 @@ fun IslandScreen(vm: RoseViewModel, onBack: () -> Unit) {
     SectionScaffold(title = "Островок и аватар", onBack = onBack) {
         SectionTitle("Островок и аватар")
 
-        MascotPreview(
-            style = settings.islandStyle,
-            sizeIndex = settings.islandSize,
-            opacity = settings.islandOpacity,
-            animate = settings.islandAnimate,
-        )
-
-        Text(
-            text = "Пилюля с лицом Rose поверх любых приложений. Она сама садится " +
-                "на системный вырез фронтальной камеры и накрывает его чёрным: " +
-                "как Dynamic Island. Тап по камере раскрывает мини-чат с вводом, " +
-                "микрофоном и историей; касания мимо пилюли проходят в приложение " +
-                "под ней. Во время задачи снизу бежит полоска «шаг N из M» и кнопка стоп.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
-        )
-        SwitchLine(
-            label = "Показывать островок",
-            checked = settings.islandEnabled,
-            onChange = vm::setIslandEnabled,
-        )
-
-        Text(
-            text = "Маскот",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-        )
-        VoiceRow(
-            label = "Лимитоед (жук)",
-            selected = settings.islandStyle == ISLAND_LIMIT,
-            onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_LIMIT) } },
-        )
-        VoiceRow(
-            label = "Rose (готическое лицо)",
-            selected = settings.islandStyle == ISLAND_ROSE,
-            onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_ROSE) } },
-        )
-        VoiceRow(
-            label = "Минимал (значок)",
-            selected = settings.islandStyle == ISLAND_MINIMAL,
-            onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_MINIMAL) } },
-        )
-
-        Text(
-            text = "Размер",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(start = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ChoiceChip("S", settings.islandSize == 0) {
-                vm.updateSettings { it.copy(islandSize = 0) }
-            }
-            ChoiceChip("M", settings.islandSize == 1) {
-                vm.updateSettings { it.copy(islandSize = 1) }
-            }
-            ChoiceChip("L", settings.islandSize == 2) {
-                vm.updateSettings { it.copy(islandSize = 2) }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Прозрачность",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Slider(
-                value = settings.islandOpacity.coerceIn(0.6f, 1f),
-                onValueChange = { value ->
-                    vm.updateSettings { it.copy(islandOpacity = value) }
-                },
-                valueRange = 0.6f..1f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
+        SectionCard {
+            MascotPreview(
+                style = settings.islandStyle,
+                sizeIndex = settings.islandSize,
+                opacity = settings.islandOpacity,
+                animate = settings.islandAnimate,
             )
             Text(
-                text = "${(settings.islandOpacity * 100).toInt()}%",
+                text = "Пилюля с лицом Rose поверх приложений, садится на вырез камеры. " +
+                    "Тап раскрывает мини-чат, во время задачи снизу полоска шага и стоп.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
             )
+            Spacer(Modifier.height(6.dp))
+            SwitchRow(
+                title = "Показывать островок",
+                checked = settings.islandEnabled,
+                onChange = vm::setIslandEnabled,
+            )
+            RowDivider()
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(
+                    text = "Маскот",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+                VoiceRow(
+                    label = "Лимитоед (жук)",
+                    selected = settings.islandStyle == ISLAND_LIMIT,
+                    onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_LIMIT) } },
+                )
+                VoiceRow(
+                    label = "Rose (готическое лицо)",
+                    selected = settings.islandStyle == ISLAND_ROSE,
+                    onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_ROSE) } },
+                )
+                VoiceRow(
+                    label = "Минимал (значок)",
+                    selected = settings.islandStyle == ISLAND_MINIMAL,
+                    onSelect = { vm.updateSettings { it.copy(islandStyle = ISLAND_MINIMAL) } },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Размер",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChip("S", settings.islandSize == 0) {
+                        vm.updateSettings { it.copy(islandSize = 0) }
+                    }
+                    ChoiceChip("M", settings.islandSize == 1) {
+                        vm.updateSettings { it.copy(islandSize = 1) }
+                    }
+                    ChoiceChip("L", settings.islandSize == 2) {
+                        vm.updateSettings { it.copy(islandSize = 2) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Прозрачность",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${(settings.islandOpacity * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF17171B))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                Slider(
+                    value = settings.islandOpacity.coerceIn(0.6f, 1f),
+                    onValueChange = { value ->
+                        vm.updateSettings { it.copy(islandOpacity = value) }
+                    },
+                    valueRange = 0.6f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFFF4F4F6),
+                        activeTrackColor = Color(0xFFF4F4F6),
+                        inactiveTrackColor = Color(0xFF2A2A30),
+                    ),
+                )
+            }
         }
 
         SwitchLine(
