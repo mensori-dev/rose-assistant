@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -119,6 +121,7 @@ private fun BarItem(
     onSelect: (RoseTab) -> Unit,
 ) {
     val active = tab == current
+    val haptics = LocalHapticFeedback.current
     val tint = if (active) {
         MaterialTheme.colorScheme.onSurface
     } else {
@@ -128,7 +131,12 @@ private fun BarItem(
         modifier = modifier
             .fillMaxWidth()
             .height(BAR_HEIGHT)
-            .clickable { onSelect(tab) },
+            .clickable {
+                if (!active) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onSelect(tab)
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
@@ -168,6 +176,7 @@ private fun WakeButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
     val alive = status != RoseStatus.IDLE
     val power = level.coerceIn(0f, 1f)
 
@@ -209,7 +218,10 @@ private fun WakeButton(
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
-                    onClick = onClick,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onClick()
+                    },
                 )
                 .semantics { contentDescription = "Слушать Rose" },
             contentAlignment = Alignment.Center,
