@@ -17,6 +17,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
 import com.rose.assistant.data.self.SelfStore
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
 
 /**
  * «О Rose»: ядро и вкусы. Ядро постоянное, вкусы растут сами и здесь видны
@@ -31,77 +34,78 @@ fun SelfScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
     SectionScaffold(title = "О Rose", onBack = onBack) {
         SectionTitle("Ядро")
-        Text(
-            text = canon.trim().ifBlank { "Канон не загрузился." },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        SectionCard {
+            Text(
+                text = canon.trim().ifBlank { "Канон не загрузился." },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            )
+        }
 
-        Spacer(Modifier.height(16.dp))
         SectionTitle("Вкусы")
         Text(
-            text = "Они складываются сами из её реплик: повторение, эмоция, защита. " +
-                "Один новый вкус за 48 часов, в живой вечер можно второй. " +
+            text = "Складываются сами из её реплик: повторение, эмоция, защита. " +
+                "Один новый за 48 часов, в живой вечер можно второй. " +
                 "Старые тускнеют через два месяца без упоминаний.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
         )
 
         if (tastes.isEmpty()) {
-            Text(
-                text = "Пока пусто. Она ещё ничего о себе не решила.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            SectionCard {
+                Text(
+                    text = "Пока пусто. Она ещё ничего о себе не решила.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                )
+            }
         } else {
-            tastes.forEach { taste ->
-                val faded = !taste.pinned &&
-                    now - taste.lastAt > 60L * 24 * 60 * 60_000L
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = (if (taste.kind == "like") "Любит: " else "Не любит: ") +
-                                taste.theme,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (faded) {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                        Text(
-                            text = buildString {
-                                append(if (taste.source == "owner") "ты сказал" else "сама решила")
-                                if (taste.pinned) append(", закреплено")
-                                if (faded) append(", давно не вспоминала")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        )
-                    }
-                    TextButton(onClick = { vm.pinTaste(taste.id, !taste.pinned) }) {
-                        Text(if (taste.pinned) "Открепить" else "Закрепить")
-                    }
-                    TextButton(onClick = { vm.removeTaste(taste.id) }) {
-                        Text("Убрать")
-                    }
+            SectionCard {
+                tastes.forEachIndexed { index, taste ->
+                    if (index > 0) RowDivider()
+                    val faded = !taste.pinned &&
+                        now - taste.lastAt > 60L * 24 * 60 * 60_000L
+                    RowItem(
+                        title = (if (taste.kind == "like") "Любит: " else "Не любит: ") +
+                            taste.theme,
+                        caption = buildString {
+                            append(if (taste.source == "owner") "ты сказал" else "сама решила")
+                            if (taste.pinned) append(", закреплено")
+                            if (faded) append(", давно не вспоминала")
+                        },
+                        onClick = { vm.pinTaste(taste.id, !taste.pinned) },
+                        showChevron = false,
+                        trailing = {
+                            TextButton(
+                                onClick = { vm.removeTaste(taste.id) },
+                                colors = androidx.compose.material3.ButtonDefaults
+                                    .textButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                            ) { Text("×") }
+                        },
+                    )
                 }
             }
+            Text(
+                text = "Нажми на вкус, чтобы закрепить. Крестик убирает.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+            )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
         Text(
             text = "Канон правится в файле knowledge/rose.md и обновляется кнопкой " +
                 "в «Характере». Вкусы живут только на телефоне и в памяти Rose; " +
                 "пароли и коды сюда не попадают.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 4.dp),
         )
         Spacer(Modifier.height(32.dp))
     }

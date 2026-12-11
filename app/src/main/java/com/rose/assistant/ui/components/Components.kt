@@ -312,6 +312,27 @@ fun PrimaryButton(
     )
 }
 
+/** Второстепенное действие: тихая пилюля, не спорит с главным. */
+@Composable
+fun GhostButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50))
+            .background(PillFill)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+    )
+}
+
 /** Пустое состояние: фраза плюс одно действие, а не дырка на пол-экрана. */
 @Composable
 fun EmptyState(

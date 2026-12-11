@@ -22,7 +22,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.RowDivider
+import com.rose.assistant.ui.components.RowItem
+import com.rose.assistant.ui.components.SectionCard
+import com.rose.assistant.ui.components.SwitchRow
 import com.rose.assistant.voice.VoiceFiles
 import com.rose.assistant.wake.WakeWordService
 import kotlinx.coroutines.delay
@@ -49,99 +63,90 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
     }
 
     SectionScaffold(title = "Слово «Роуз»", onBack = onBack) {
-        SectionTitle("Слово «Роуз»")
+        SectionTitle("Слух")
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Слышать меня с любого экрана",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
+        SectionCard {
+            SwitchRow(
+                title = "Слышать меня с любого экрана",
+                caption = if (modelReady) {
+                    "Модель готова. Скажи «Роза», даже если экран выключен."
+                } else {
+                    "Модель распознавания, около 28 МБ"
+                },
                 checked = settings.wakeEnabled,
-                onCheckedChange = vm::setWakeEnabled,
+                onChange = vm::setWakeEnabled,
+                icon = Icons.Filled.GraphicEq,
+            )
+            RowDivider()
+            RowItem(
+                title = if (listening) "Слушаю прямо сейчас" else "Слух выключен",
+                caption = if (listening) {
+                    heard.takeIf { it.isNotBlank() }
+                        ?.let { "Последнее: «$it». Позвала $triggers раз." }
+                        ?: "Позови «Роза»"
+                } else {
+                    blocked.takeIf { it.isNotBlank() }
+                        ?.let { "Причина: $it. Открой Rose, и снова начну слушать." }
+                        ?: "Открой Rose, и я снова начну слушать."
+                },
+                icon = Icons.Filled.Mic,
+                showChevron = false,
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (listening && settings.wakeEnabled) {
+                                    Color(0xFF34C759)
+                                } else {
+                                    Color(0xFF4A4A52)
+                                },
+                            ),
+                    )
+                },
             )
         }
+
         if (!modelReady) {
+            Spacer(Modifier.height(10.dp))
             val progress = vm.wakeProgress
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (progress != null) {
+            SectionCard {
+                RowItem(
+                    title = if (progress != null) {
                         "Скачиваю модель: ${(progress * 100).toInt()}%"
                     } else {
-                        "Модель распознавания, около 28 МБ"
+                        "Модель не скачана"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    caption = vm.wakeError ?: "Около 28 МБ, без неё слух не работает",
+                    showChevron = false,
+                    trailing = if (progress == null) {
+                        {
+                            TextButton(
+                                onClick = vm::downloadWakeModel,
+                                colors = androidx.compose.material3.ButtonDefaults
+                                    .textButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                            ) { Text("Скачать") }
+                        }
+                    } else {
+                        null
+                    },
                 )
-                if (progress == null) {
-                    TextButton(onClick = vm::downloadWakeModel) { Text("Скачать") }
-                }
             }
-            vm.wakeError?.let { error ->
-                Text(
-                    text = error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-            }
-        } else {
-            Text(
-                text = "Модель готова. Скажи «Роза», даже если экран выключен.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(start = 8.dp),
-            )
         }
 
-        // Честный статус: человек должен видеть, слушает Rose или нет, а не
-        // догадываться по тишине. После перезагрузки Android иногда не даёт
-        // микрофон до первого открытия приложения, и об этом сказано прямо.
-        if (settings.wakeEnabled && modelReady) {
-            Text(
-                text = if (listening) {
-                    "Слушаю прямо сейчас."
-                } else {
-                    "Слух сейчас выключен" +
-                        blocked.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() +
-                        ". Открой Rose, и я снова начну слушать."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (listening) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
-            )
-            if (heard.isNotBlank()) {
-                Text(
-                    text = "Последнее, что слышала: «$heard». Позвала: $triggers раз.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
-                )
-            }
-        }
+        SectionTitle("Расход")
         Text(
             text = "Микрофон работает в фоне, это несколько процентов батареи в день. " +
                 "Чтобы чат открывался поверх других приложений, нужно разрешение.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
         )
-        TextButton(
+        PrimaryButton(
+            text = "Разрешить поверх окон",
             onClick = {
                 context.startActivity(
                     Intent(
@@ -150,9 +155,7 @@ fun WakeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     ),
                 )
             },
-        ) {
-            Text("Разрешить поверх окон")
-        }
+        )
 
         Spacer(Modifier.height(32.dp))
     }
