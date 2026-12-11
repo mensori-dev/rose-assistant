@@ -389,7 +389,7 @@ private fun ReactionPicker(onPick: (String) -> Unit) {
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf("вќ¤пёЏ", "рџ”Ґ", "рџЏ", "рџЊ№", "рџў").forEach { emoji ->
+        listOf("❤️", "🔥", "😏", "🌹", "😢").forEach { emoji ->
             Text(
                 text = emoji,
                 fontSize = 20.sp,

@@ -47,12 +47,14 @@ val RoseBloodSoft = RoseAccentSoft
 val RoseCopper = Color(0xFFFFB3C1)
 
 private val RoseColorScheme = darkColorScheme(
-    primary = RoseAccent,
-    onPrimary = Color(0xFFFFF1F3),
-    primaryContainer = Color(0xFF2A0A12),
-    onPrimaryContainer = RoseAccentSoft,
-    secondary = RoseAccentSoft,
-    onSecondary = Color(0xFF2A0A12),
+    // Акцент интерфейса — белый. Рубин живёт только в константах RoseBlood,
+    // поэтому ползунки, TextButton и Switch перестают краснеть сами собой.
+    primary = Color(0xFFF4F4F6),
+    onPrimary = Color(0xFF111114),
+    primaryContainer = Color(0xFF1C1C21),
+    onPrimaryContainer = Color(0xFFF5F5F7),
+    secondary = Color(0xFFB9B9C0),
+    onSecondary = Color(0xFF111114),
     background = RoseBackground,
     onBackground = RoseInk,
     surface = RoseSurface,
