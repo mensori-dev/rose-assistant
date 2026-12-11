@@ -1,13 +1,17 @@
 package com.rose.assistant.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,10 +21,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
+import com.rose.assistant.ui.components.SectionCard
 import com.rose.assistant.data.VOICE_PIPER
 import com.rose.assistant.data.VOICE_SYSTEM
 import com.rose.assistant.voice.PiperEngine
@@ -173,60 +180,75 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Скорость",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Slider(
-                value = speechRate,
-                onValueChange = {
-                    speechRate = it
-                    saved = false
-                },
-                valueRange = 0.7f..1.4f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
-            Text(
-                text = String.format(Locale.US, "%.1f×", speechRate),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Тон",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Slider(
-                value = speechPitch,
-                onValueChange = {
-                    speechPitch = it
-                    saved = false
-                },
-                valueRange = 0.85f..1.3f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
-            Text(
-                text = String.format(Locale.US, "%.2f×", speechPitch),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Скорость",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f×", speechRate),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF17171B))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                Slider(
+                    value = speechRate,
+                    onValueChange = {
+                        speechRate = it
+                        saved = false
+                    },
+                    valueRange = 0.7f..1.4f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFFF4F4F6),
+                        activeTrackColor = Color(0xFFF4F4F6),
+                        inactiveTrackColor = Color(0xFF2A2A30),
+                    ),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Тон",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.2f×", speechPitch),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF17171B))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                Slider(
+                    value = speechPitch,
+                    onValueChange = {
+                        speechPitch = it
+                        saved = false
+                    },
+                    valueRange = 0.85f..1.3f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFFF4F4F6),
+                        activeTrackColor = Color(0xFFF4F4F6),
+                        inactiveTrackColor = Color(0xFF2A2A30),
+                    ),
+                )
+            }
         }
         TextButton(
             onClick = {
@@ -351,7 +373,8 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp),
         )
 
-        Button(
+        PrimaryButton(
+            text = "Сохранить",
             onClick = {
                 vm.saveSettings(
                     settings.copy(
@@ -362,19 +385,15 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
                 saved = true
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp),
-        ) {
-            Text("Сохранить")
-        }
+            modifier = Modifier.padding(top = 16.dp),
+        )
 
         if (saved) {
             Text(
                 text = "Сохранено.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE94560),
-                modifier = Modifier.padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
             )
         }
 

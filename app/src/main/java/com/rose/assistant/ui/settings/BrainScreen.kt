@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
 import com.rose.assistant.data.ALL_MODEL_IDS
@@ -63,8 +64,6 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
     val urlBad = apiUrl.isNotBlank() && !apiUrl.trim().startsWith("https://")
 
     SectionScaffold(title = "Мозги", onBack = onBack) {
-        SectionTitle("Мозги")
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -218,11 +217,13 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
         SectionTitle("Проверка")
 
-        Button(
+        PrimaryButton(
+            text = if (testing) "Проверяю…" else "Проверить связь",
+            enabled = !testing,
             onClick = {
                 if (apiUrl.isBlank() || model.isBlank()) {
                     testResult = "Заполни адрес API и модель."
-                    return@Button
+                    return@PrimaryButton
                 }
                 testing = true
                 testResult = null
@@ -253,13 +254,8 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     }
                 }
             },
-            enabled = !testing,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        ) {
-            Text(if (testing) "Проверяю…" else "Проверить связь")
-        }
+            modifier = Modifier.padding(top = 8.dp),
+        )
 
         if (testResult != null) {
             Text(
@@ -270,7 +266,8 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
             )
         }
 
-        Button(
+        PrimaryButton(
+            text = "Сохранить",
             onClick = {
                 vm.saveSettings(
                     settings.copy(
@@ -281,18 +278,14 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
                 saved = true
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp),
-        ) {
-            Text("Сохранить")
-        }
+            modifier = Modifier.padding(top = 16.dp),
+        )
 
         if (saved) {
             Text(
                 text = "Сохранено. Можно возвращаться и говорить.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE94560),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
