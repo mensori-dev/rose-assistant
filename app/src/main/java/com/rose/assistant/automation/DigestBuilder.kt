@@ -74,15 +74,15 @@ object DigestBuilder {
             }
 
             input.free > 0 -> {
-                lines += "Партия не собрана, свободных ${input.free}. Скажи «собери партию»."
+                lines += "Свободных лидов ${input.free}, партия ещё не собрана."
             }
         }
 
         if (input.pendingApprovals > 0) {
-            lines += "Ждут твоего решения: ${input.pendingApprovals}."
+            lines += "Ждут решения: ${input.pendingApprovals}."
         }
         if (input.followUps.isNotEmpty()) {
-            lines += "Пора второй заход: ${names(input.followUps)}."
+            lines += "Второй заход: ${names(input.followUps)}."
         }
         if (input.reminders.isNotEmpty()) {
             lines += "Напоминания: ${input.reminders.take(2).joinToString("; ")}."

@@ -274,6 +274,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingClockKind: ClockCommand.Kind? = null
     private var pendingClockAt = 0L
 
+    /**
+     * Тело команды, когда она собрана из продолжения («на 9:30» после вопроса).
+     * Нужно, чтобы в историю попала реальная реплика человека, а не наша склейка.
+     */
+    private var overrideBody: String? = null
+
     /** Текущая команда глаз/рук и текущий ответ модели: их можно остановить. */
     private var eyesJob: Job? = null
     private var replyJob: Job? = null
@@ -1794,6 +1800,20 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
             .trim()
 
     /** Короткие команды без похода в модель: работают мгновенно и не тратят квоту. */
+    /**
+     * Выполнить команду, собранную из продолжения, но в историю записать
+     * живую реплику человека. «На 9:30» останется «на 9:30», а не склейкой.
+     */
+    private fun runSynthetic(raw: String, synthetic: String): Boolean {
+        overrideBody = synthetic
+        return try {
+            handleCommandInner(raw)
+        } finally {
+            overrideBody = null
+        }
+    }
+
+    /** Отвечаем дальше по ветке, но уже с нормальным телом. */
     private fun handleCommand(raw: String): Boolean {
         // Одна сломанная команда не должна ронять приложение: раньше ошибка
         // инициализации TimeParser вылетала из этого места и убивала процесс.
@@ -1823,7 +1843,7 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleCommandInner(raw: String): Boolean {
         val cmd = normalizeCommand(raw)
         // Речь может начинаться с обращения и вежливых вставок.
-        val body = cmd
+        val body = overrideBody ?: cmd
 
         // Продолжение часов: мы уже спросили время, теперь его надо применить.
         pendingClockKind?.let { kind ->
@@ -1834,14 +1854,14 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 val seconds = TimeParser.parseDuration(body)
                 if (seconds != null) {
                     pendingClockKind = null
-                    return handleCommandInner("поставь таймер на $seconds секунд")
+                    return runSynthetic(raw, "поставь таймер на $seconds секунд")
                 }
             } else {
                 val clock = TimeParser.parseClock(body)
                 if (clock != null) {
                     pendingClockKind = null
                     val text = TimeParser.clockText(clock)
-                    return handleCommandInner("поставь будильник на $text")
+                    return runSynthetic(raw, "поставь будильник на $text")
                 }
             }
         }
@@ -2255,13 +2275,12 @@ class RoseViewModel(app: Application) : AndroidViewModel(app) {
                 CrashLog.write("cmd", "clock: время не разобрано | $cmd")
                 pendingClockKind = command.kind
                 pendingClockAt = System.currentTimeMillis()
-                answer(
-                    if (command.kind == ClockCommand.Kind.TIMER) {
-                        "На сколько? Скажи время, и поставлю."
-                    } else {
-                        "Во сколько? Скажи время, и поставлю."
-                    },
-                )
+                val variants = if (command.kind == ClockCommand.Kind.TIMER) {
+                    listOf("На сколько?", "Сколько отмерять?", "Сколько?")
+                } else {
+                    listOf("Во сколько?", "На какое время?", "Когда будить?")
+                }
+                answer(variants[(System.currentTimeMillis() / 1000 % variants.size).toInt()])
                 return true
             }
 

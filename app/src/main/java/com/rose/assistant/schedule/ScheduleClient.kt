@@ -182,9 +182,24 @@ class ScheduleClient(context: Context) {
 /** Короткие человеческие фразы по расписанию, без похода в модель. */
 object ScheduleText {
 
+    /**
+     * В расписании вуза отменённая пара приходит как предмет «Не проводится».
+     * Такие строки не считаем парами вообще: иначе утренняя сводка звучит
+     * как «первая в 08:00, Не проводится».
+     */
+    private val PLACEHOLDERS = setOf(
+        "не проводится", "не проводятся", "нет", "—", "-", "",
+    )
+
+    private fun realLessons(day: ScheduleDay, group: String): List<ScheduleLesson> =
+        day.lessons(group).filterNot { isPlaceholder(it) }
+
+    private fun isPlaceholder(lesson: ScheduleLesson): Boolean =
+        lesson.subject.trim().lowercase(Locale.getDefault()) in PLACEHOLDERS
+
     fun morning(schedule: SchoolSchedule, group: String, date: LocalDate): String? {
         val day = schedule.day(date) ?: return null
-        val lessons = day.lessons(group)
+        val lessons = realLessons(day, group)
         if (lessons.isEmpty()) return "Сегодня пар нет."
         val first = lessons.first()
         return "Сегодня ${count(lessons.size)}, первая в ${start(first)}, " +
@@ -198,7 +213,7 @@ object ScheduleText {
         label: String,
     ): String? {
         val day = schedule.day(date) ?: return null
-        val lessons = day.lessons(group)
+        val lessons = realLessons(day, group)
         if (lessons.isEmpty()) return "$label пар нет."
         val lines = ArrayList<String>()
         lines += "$label ${count(lessons.size)}:"
@@ -214,7 +229,7 @@ object ScheduleText {
     fun first(schedule: SchoolSchedule, group: String, date: LocalDate, label: String): String {
         val day = schedule.day(date)
             ?: return "$label расписания пока нет."
-        val lessons = day.lessons(group)
+        val lessons = realLessons(day, group)
         if (lessons.isEmpty()) return "$label пар нет."
         val first = lessons.first()
         return "Первая пара ${label.lowercase(Locale.getDefault())} в ${start(first)}, " +
@@ -229,7 +244,7 @@ object ScheduleText {
     ): String {
         val day = schedule.day(date)
         if (day == null) return "На сегодня расписания нет."
-        val lessons = day.lessons(group)
+        val lessons = realLessons(day, group)
         if (lessons.isEmpty()) return "Сегодня пар нет."
 
         val current = lessons.firstOrNull { lesson ->
@@ -254,7 +269,7 @@ object ScheduleText {
     fun tomorrowLine(schedule: SchoolSchedule, group: String): String? {
         val tomorrow = LocalDate.now().plusDays(1)
         val day = schedule.day(tomorrow) ?: return null
-        val lessons = day.lessons(group)
+        val lessons = realLessons(day, group)
         if (lessons.isEmpty()) return "Завтра пар нет."
         val first = lessons.first()
         return "Завтра ${count(lessons.size)}, первая в ${start(first)}, " +

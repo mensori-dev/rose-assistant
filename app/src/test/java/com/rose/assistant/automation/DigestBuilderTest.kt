@@ -39,7 +39,7 @@ class DigestBuilderTest {
     fun `партия не собрана`() {
         val text = DigestBuilder.build(input(total = 20, free = 12))
         assertTrue(text.startsWith("Доброе утро."))
-        assertTrue(text.contains("Партия не собрана, свободных 12"))
+        assertTrue(text.contains("Свободных лидов 12"))
     }
 
     @Test
@@ -53,7 +53,7 @@ class DigestBuilderTest {
         val text = DigestBuilder.build(
             input(followUps = listOf("Ромашка", "Кофейня", "Автосервис", "Пекарня")),
         )
-        assertTrue(text.contains("Пора второй заход: Ромашка, Кофейня, Автосервис и ещё 1"))
+        assertTrue(text.contains("Второй заход: Ромашка, Кофейня, Автосервис и ещё 1"))
     }
 
     @Test
