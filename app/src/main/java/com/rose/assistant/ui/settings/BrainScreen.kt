@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.GhostButton
 import com.rose.assistant.ui.components.PrimaryButton
 import com.rose.assistant.api.ChatClient
 import com.rose.assistant.api.ChatMessage
@@ -217,13 +218,12 @@ fun BrainScreen(vm: RoseViewModel, onBack: () -> Unit) {
 
         SectionTitle("Проверка")
 
-        PrimaryButton(
+        GhostButton(
             text = if (testing) "Проверяю…" else "Проверить связь",
-            enabled = !testing,
             onClick = {
                 if (apiUrl.isBlank() || model.isBlank()) {
                     testResult = "Заполни адрес API и модель."
-                    return@PrimaryButton
+                    return@GhostButton
                 }
                 testing = true
                 testResult = null
