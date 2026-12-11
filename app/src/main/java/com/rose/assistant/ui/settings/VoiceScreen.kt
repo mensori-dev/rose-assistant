@@ -89,7 +89,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                     if (progress == null) {
-                        TextButton(onClick = vm::downloadSupertonicVoice) { Text("Скачать") }
+                        TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), onClick = vm::downloadSupertonicVoice) { Text("Скачать") }
                     }
                 }
                 vm.supertonicError?.let { error ->
@@ -128,7 +128,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                     if (progress == null) {
-                        TextButton(onClick = vm::downloadPiperVoice) { Text("Скачать") }
+                        TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), onClick = vm::downloadPiperVoice) { Text("Скачать") }
                     }
                 }
                 vm.voiceError?.let { error ->
@@ -148,7 +148,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             onSelect = vm::useSystemVoice,
         )
 
-        TextButton(onClick = { showSystemVoices = !showSystemVoices }) {
+        TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), onClick = { showSystemVoices = !showSystemVoices }) {
             Text(if (showSystemVoices) "Скрыть системные голоса" else "Другие системные голоса")
         }
         if (showSystemVoices) {
@@ -250,7 +250,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
             }
         }
-        TextButton(
+        TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), 
             onClick = {
                 speechPitch = 1.12f
                 speechRate = 1.08f
@@ -260,7 +260,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
             Text("Пресет «молодая»: тон 1.12, скорость 1.08")
         }
 
-        TextButton(
+        TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), 
             onClick = {
                 vm.previewVoice(
                     settings.copy(
@@ -306,7 +306,7 @@ fun VoiceScreen(vm: RoseViewModel, onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 if (asrProgress == null) {
-                    TextButton(onClick = vm::downloadAsrModel) { Text("Скачать") }
+                    TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant), onClick = vm::downloadAsrModel) { Text("Скачать") }
                 }
             }
             vm.asrError?.let { error ->
