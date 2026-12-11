@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.rose.assistant.RoseViewModel
+import com.rose.assistant.ui.components.PrimaryButton
 
 @Composable
 fun CodeScreen(vm: RoseViewModel, onBack: () -> Unit) {
@@ -106,7 +107,8 @@ fun CodeScreen(vm: RoseViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, top = 6.dp),
         )
 
-        Button(
+        PrimaryButton(
+            text = "Сохранить",
             onClick = {
                 vm.saveSettings(
                     settings.copy(
@@ -117,18 +119,14 @@ fun CodeScreen(vm: RoseViewModel, onBack: () -> Unit) {
                 )
                 saved = true
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp),
-        ) {
-            Text("Сохранить")
-        }
+            modifier = Modifier.padding(top = 16.dp),
+        )
 
         if (saved) {
             Text(
                 text = "Сохранено.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFE94560),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
